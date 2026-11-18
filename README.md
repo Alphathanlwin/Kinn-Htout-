@@ -1,4 +1,4 @@
-# Smart Community Issue Report System (SCIRS)
+# Kinn Htout Backend
 
 A REST API backend for civic issue reporting and resolution, built for government staff to triage citizen-submitted reports (potholes, water leaks, streetlight outages) across departments with role-based access, workflow automation, and admin dashboards.
 
