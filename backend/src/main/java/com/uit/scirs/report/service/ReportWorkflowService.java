@@ -22,6 +22,7 @@ import com.uit.scirs.report.entity.ReportPriority;
 import com.uit.scirs.report.entity.ReportStatus;
 import com.uit.scirs.report.mapper.ReportMapper;
 import com.uit.scirs.report.repository.ReportImageRepository;
+import com.uit.scirs.report.repository.ReportConfirmationRepository;
 import com.uit.scirs.report.repository.ReportRepository;
 import com.uit.scirs.score.entity.PointReason;
 import com.uit.scirs.score.service.ScoreService;
@@ -36,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -65,6 +67,7 @@ public class ReportWorkflowService {
     private final PriorityService priorityService;
     private final AuditService auditService;
     private final DepartmentRepository departmentRepository;
+    private final ReportConfirmationRepository reportConfirmationRepository;
 
     public ReportWorkflowService(ReportRepository reportRepository,
                                   ReportImageRepository reportImageRepository,
@@ -75,7 +78,8 @@ public class ReportWorkflowService {
                                   NotificationService notificationService,
                                   PriorityService priorityService,
                                   AuditService auditService,
-                                  DepartmentRepository departmentRepository) {
+                                  DepartmentRepository departmentRepository,
+                                  ReportConfirmationRepository reportConfirmationRepository) {
         this.reportRepository = reportRepository;
         this.reportImageRepository = reportImageRepository;
         this.userRepository = userRepository;
@@ -86,6 +90,7 @@ public class ReportWorkflowService {
         this.priorityService = priorityService;
         this.auditService = auditService;
         this.departmentRepository = departmentRepository;
+        this.reportConfirmationRepository = reportConfirmationRepository;
     }
 
     /** "RPT-2026-0007 — Broken streetlight" — the target snapshot used in the audit trail. */
@@ -119,12 +124,13 @@ public class ReportWorkflowService {
         report.setApprovedAt(LocalDateTime.now());
         report.setApprovedBy(adminUser);
 
-        // duplicateCount is hardcoded to 0 until duplicate-detection exists (out of
-        // scope per project-overview.md); PriorityService already accepts it as a
-        // parameter so wiring that in later won't touch this call site's shape.
         PriorityService.PriorityResult priorityResult =
-                priorityService.calculate(report.getCategory(), 0, report.getCreatedAt());
-        report.setPriority(priorityResult.priority());
+                priorityService.calculate(report.getCategory(),
+                        (int) Math.min(reportConfirmationRepository.countByReportId(report.getId()), Integer.MAX_VALUE),
+                        report.getCreatedAt());
+        if (!report.isPriorityOverridden()) {
+            report.setPriority(priorityResult.priority());
+        }
         report.setPriorityScore(priorityResult.score());
 
         Report saved = reportRepository.save(report);
@@ -198,6 +204,9 @@ public class ReportWorkflowService {
             report.setResolvedAt(LocalDateTime.now());
         } else if (newStatus == ReportStatus.CLOSED) {
             report.setClosedAt(LocalDateTime.now());
+        } else if (oldStatus == ReportStatus.RESOLVED && newStatus == ReportStatus.IN_PROGRESS) {
+            report.setResolvedAt(null);
+            report.setClosedAt(null);
         }
 
         Report saved = reportRepository.save(report);
@@ -226,6 +235,7 @@ public class ReportWorkflowService {
         ReportPriority newPriority = parsePriority(dto.getPriority());
         ReportPriority oldPriority = report.getPriority();
         report.setPriority(newPriority);
+        report.setPriorityOverridden(true);
         Report saved = reportRepository.save(report);
         auditService.record(AuditAction.REPORT_PRIORITY_CHANGED, "REPORT", saved.getId(), reportLabel(saved),
                 (oldPriority != null ? oldPriority : "—") + " → " + newPriority);
@@ -256,17 +266,33 @@ public class ReportWorkflowService {
         report.setAiTriaged(true);
 
         PriorityService.PriorityResult priorityResult =
-                priorityService.calculate(report.getCategory(), 0, report.getCreatedAt());
-        report.setPriority(priorityResult.priority());
+                priorityService.calculate(report.getCategory(),
+                        (int) Math.min(reportConfirmationRepository.countByReportId(report.getId()), Integer.MAX_VALUE),
+                        report.getCreatedAt());
+        if (!report.isPriorityOverridden()) {
+            report.setPriority(priorityResult.priority());
+        }
         report.setPriorityScore(priorityResult.score());
 
+        User systemAdmin = userRepository.findByEmail("admin@scirs.gov")
+                .or(() -> userRepository.findByRoleName(RoleName.ADMIN).stream().findFirst())
+                .or(() -> Optional.ofNullable(report.getReporter()))
+                .or(() -> userRepository.findAll().stream().findFirst())
+                .orElse(null);
+        if (systemAdmin != null) {
+            report.setApprovedBy(systemAdmin);
+        }
+
         Report saved = reportRepository.save(report);
-        statusHistoryService.record(saved, oldStatus, ReportStatus.ASSIGNED, null,
-                "Auto-approved & routed by AI Triage Engine (" + aiResult.getConfidenceScore() + "% confidence)");
+        User actor = systemAdmin != null ? systemAdmin : saved.getReporter();
+        if (actor != null) {
+            statusHistoryService.record(saved, oldStatus, ReportStatus.ASSIGNED, actor,
+                    "Auto-approved & routed by AI Triage Engine (" + aiResult.getConfidenceScore() + "% confidence)");
+        }
         scoreService.award(saved.getReporter(), PointReason.REPORT_APPROVED, saved);
         notificationService.notifyStatusChange(saved);
-        auditService.record(AuditAction.AI_AUTO_TRIAGED, "REPORT", saved.getId(), reportLabel(saved),
-                "Auto-routed to " + (saved.getDepartment() != null ? saved.getDepartment().getName() : "Department")
+        auditService.record(AuditAction.REPORT_APPROVED, "REPORT", saved.getId(), reportLabel(saved),
+                "Auto-routed by AI to " + (saved.getDepartment() != null ? saved.getDepartment().getName() : "Department")
                         + " · Confidence: " + aiResult.getConfidenceScore() + "% · " + aiResult.getReasoning());
 
         return reportMapper.toDTO(saved);
@@ -299,6 +325,10 @@ public class ReportWorkflowService {
 
         Department oldDept = report.getDepartment();
         report.setDepartment(newDept);
+        if (report.getAssignedStaff() != null
+                && !newDept.getId().equals(report.getAssignedStaff().getDepartmentId())) {
+            report.setAssignedStaff(null);
+        }
         report.setAiTriageDecision(AiTriageDecision.MANUALLY_OVERRIDDEN);
 
         User adminUser = findUser(admin.getId());
@@ -309,8 +339,12 @@ public class ReportWorkflowService {
             report.setApprovedAt(LocalDateTime.now());
             report.setApprovedBy(adminUser);
             PriorityService.PriorityResult priorityResult =
-                    priorityService.calculate(report.getCategory(), 0, report.getCreatedAt());
-            report.setPriority(priorityResult.priority());
+                    priorityService.calculate(report.getCategory(),
+                        (int) Math.min(reportConfirmationRepository.countByReportId(report.getId()), Integer.MAX_VALUE),
+                        report.getCreatedAt());
+            if (!report.isPriorityOverridden()) {
+                report.setPriority(priorityResult.priority());
+            }
             report.setPriorityScore(priorityResult.score());
             scoreService.award(report.getReporter(), PointReason.REPORT_APPROVED, report);
             notificationService.notifyStatusChange(report);
@@ -322,9 +356,27 @@ public class ReportWorkflowService {
                 + " (Rerouted from " + (oldDept != null ? oldDept.getName() : "Pending") + " to " + newDept.getName() + ")";
         statusHistoryService.record(saved, oldStatus, saved.getStatus(), adminUser, remarks);
 
-        auditService.record(AuditAction.AI_ROUTING_OVERRIDDEN, "REPORT", saved.getId(), reportLabel(saved), remarks);
+        auditService.record(AuditAction.REPORT_ASSIGNED, "REPORT", saved.getId(), reportLabel(saved), remarks);
 
         return reportMapper.toDTO(saved);
+    }
+
+    /** Confirmations arrive after approval, so update the automatic priority then too. */
+    @CacheEvict(value = CacheConfig.PUBLIC_MAP, allEntries = true)
+    @Transactional
+    public void refreshConfirmedPriority(Report report) {
+        if (report.getStatus() != ReportStatus.ASSIGNED && report.getStatus() != ReportStatus.IN_PROGRESS) {
+            return;
+        }
+        PriorityService.PriorityResult result = priorityService.calculate(report.getCategory(),
+                (int) Math.min(reportConfirmationRepository.countByReportId(report.getId()), Integer.MAX_VALUE),
+                report.getCreatedAt());
+        // Confirmation can escalate urgency, but must not lower a manual override.
+        if (report.getPriority() == null || result.priority().ordinal() > report.getPriority().ordinal()) {
+            report.setPriority(result.priority());
+        }
+        report.setPriorityScore(result.score());
+        reportRepository.save(report);
     }
 
     private ReportPriority parsePriority(String priority) {

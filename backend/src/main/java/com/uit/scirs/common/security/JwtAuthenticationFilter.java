@@ -1,6 +1,8 @@
 package com.uit.scirs.common.security;
 
-import com.uit.scirs.user.entity.RoleName;
+import com.uit.scirs.user.entity.AccountStatus;
+import com.uit.scirs.user.entity.User;
+import com.uit.scirs.user.repository.UserRepository;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -19,8 +21,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
     private final JwtUtil jwtUtil;
 
-    public JwtAuthenticationFilter(JwtUtil jwtUtil) {
+    private final UserRepository userRepository;
+
+    public JwtAuthenticationFilter(JwtUtil jwtUtil, UserRepository userRepository) {
         this.jwtUtil = jwtUtil;
+        this.userRepository = userRepository;
     }
 
     @Override
@@ -33,11 +38,14 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
             if (jwtUtil.isTokenValid(token)) {
                 Long userId = jwtUtil.extractUserId(token);
-                String email = jwtUtil.extractEmail(token);
-                RoleName role = RoleName.valueOf(jwtUtil.extractRole(token));
-                Long departmentId = jwtUtil.extractDepartmentId(token);
-
-                CurrentUser currentUser = new CurrentUser(userId, email, role, departmentId);
+                User user = userRepository.findWithRoleById(userId).orElse(null);
+                if (user == null || !user.isActive() || user.getAccountStatus() != AccountStatus.APPROVED) {
+                    SecurityContextHolder.clearContext();
+                    response.sendError(HttpServletResponse.SC_UNAUTHORIZED, "Account is no longer authorized.");
+                    return;
+                }
+                CurrentUser currentUser = new CurrentUser(userId, user.getEmail(),
+                        user.getRole().getName(), user.getDepartmentId());
                 UsernamePasswordAuthenticationToken authentication =
                         new UsernamePasswordAuthenticationToken(currentUser, null, currentUser.getAuthorities());
 

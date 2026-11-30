@@ -45,6 +45,38 @@ class ReportAssignmentServiceTest {
     @InjectMocks ReportAssignmentService assignmentService;
 
     @Test
+    void assign_explicitNullStaff_clearsExistingAssignment() {
+        Report report = report(10L, ReportStatus.ASSIGNED, department(2L, "Roads"));
+        report.setAssignedStaff(user(50L, RoleName.STAFF, 2L));
+        when(reportRepository.findById(10L)).thenReturn(Optional.of(report));
+        when(userRepository.findById(99L)).thenReturn(Optional.of(user(99L, RoleName.ADMIN, null)));
+        when(reportRepository.save(any(Report.class))).thenAnswer(i -> i.getArgument(0));
+        AssignReportDTO dto = new com.fasterxml.jackson.databind.ObjectMapper()
+                .convertValue(java.util.Collections.singletonMap("staffId", null), AssignReportDTO.class);
+
+        assignmentService.assign(10L, dto, currentUser(99L, RoleName.ADMIN, null));
+
+        assertThat(report.getAssignedStaff()).isNull();
+    }
+
+    @Test
+    void assign_departmentChange_clearsStaffFromPreviousDepartment() {
+        Report report = report(10L, ReportStatus.ASSIGNED, department(2L, "Roads"));
+        report.setAssignedStaff(user(50L, RoleName.STAFF, 2L));
+        when(reportRepository.findById(10L)).thenReturn(Optional.of(report));
+        when(departmentRepository.findById(3L)).thenReturn(Optional.of(department(3L, "Water")));
+        when(userRepository.findById(99L)).thenReturn(Optional.of(user(99L, RoleName.ADMIN, null)));
+        when(reportRepository.save(any(Report.class))).thenAnswer(i -> i.getArgument(0));
+        AssignReportDTO dto = new AssignReportDTO();
+        dto.setDepartmentId(3L);
+
+        assignmentService.assign(10L, dto, currentUser(99L, RoleName.ADMIN, null));
+
+        assertThat(report.getAssignedStaff()).isNull();
+        assertThat(report.getDepartment().getId()).isEqualTo(3L);
+    }
+
+    @Test
     void assign_withDepartmentOnly_reassignsDepartmentAndWritesSameStatusHistory() {
         Department roads = department(2L, "Roads & Bridges Department");
         Department water = department(3L, "Water & Sanitation Department");

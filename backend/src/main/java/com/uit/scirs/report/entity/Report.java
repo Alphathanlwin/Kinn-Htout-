@@ -74,6 +74,12 @@ public class Report {
     @Column(name = "priority_score")
     private Integer priorityScore;
 
+    // True when an admin or staff member manually sets priority via updatePriority;
+    // prevents approve() or overrideAiDecision() from overwriting the manual pick.
+    @Column(name = "priority_overridden", nullable = false)
+    @ColumnDefault("false")
+    private boolean priorityOverridden = false;
+
     @Column(nullable = false, precision = 10, scale = 7)
     private BigDecimal latitude;
 
@@ -378,5 +384,13 @@ public class Report {
 
     public void setAiTriaged(boolean aiTriaged) {
         this.aiTriaged = aiTriaged;
+    }
+
+    public boolean isPriorityOverridden() {
+        return priorityOverridden;
+    }
+
+    public void setPriorityOverridden(boolean priorityOverridden) {
+        this.priorityOverridden = priorityOverridden;
     }
 }

@@ -65,6 +65,7 @@ public class ReportMapper {
 
     public ReportDTO toDTO(Report entity, Feedback feedback) {
         ReportDTO dto = new ReportDTO();
+        dto.setRejectionReason(entity.getRejectionReason());
         dto.setId(entity.getId());
         dto.setReportCode(entity.getReportCode());
         dto.setTitle(entity.getTitle());
@@ -141,7 +142,12 @@ public class ReportMapper {
         dto.setId(entity.getId());
         dto.setOldStatus(entity.getOldStatus() != null ? entity.getOldStatus().name() : null);
         dto.setNewStatus(entity.getNewStatus().name());
-        if (entity.getChangedBy() != null) {
+        if (entity.getRemarks() != null && entity.getRemarks().contains("AI Triage")) {
+            dto.setChangedByName("AI Auto-Triage System");
+            if (entity.getChangedBy() != null) {
+                dto.setChangedById(entity.getChangedBy().getId());
+            }
+        } else if (entity.getChangedBy() != null) {
             dto.setChangedById(entity.getChangedBy().getId());
             dto.setChangedByName(entity.getChangedBy().getFullName());
         }

@@ -37,6 +37,7 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -156,7 +157,7 @@ public class MockDataSeeder implements CommandLineRunner {
     @Override
     @Transactional
     public void run(String... args) {
-        if (!enabled || reportRepository.existsByReportCode(MARKER_REPORT_CODE)) {
+        if (!enabled) {
             return;
         }
 
@@ -171,10 +172,14 @@ public class MockDataSeeder implements CommandLineRunner {
         Map<String, Category> categories = new HashMap<>();
         categoryRepository.findAll().forEach(c -> categories.put(c.getName(), c));
 
-        List<User> citizens = seedCitizens(citizenRole);
-        Map<String, User> staffByDepartment = seedStaff(staffRole, departments);
+        if (!reportRepository.existsByReportCode(MARKER_REPORT_CODE)) {
+            List<User> citizens = seedCitizens(citizenRole);
+            Map<String, User> staffByDepartment = seedStaff(staffRole, departments);
+            seedReports(admin, citizens, staffByDepartment, categories);
+        }
 
-        seedReports(admin, citizens, staffByDepartment, categories);
+        seedBackupUserAccounts(citizenRole, staffRole, departments);
+        seedBackupReports(admin, categories);
     }
 
     // ---------------------------------------------------------------- Citizens --
@@ -342,19 +347,24 @@ public class MockDataSeeder implements CommandLineRunner {
         boolean assignedStaff = spec.status() == ReportStatus.IN_PROGRESS
                 || spec.status() == ReportStatus.RESOLVED || spec.status() == ReportStatus.CLOSED;
 
+        LocalDateTime now = LocalDateTime.now();
         if (routed) {
             report.setDepartment(department);
-            report.setApprovedAt(java.time.LocalDateTime.now());
+            // Stagger approval times over the past 2-6 days for realistic lifecycle history
+            int daysAgo = 2 + (sequence % 5);
+            report.setApprovedAt(now.minusDays(daysAgo).minusHours((sequence * 2L) % 12L));
             report.setApprovedBy(admin);
         }
         if (assignedStaff) {
             report.setAssignedStaff(staff);
         }
         if (spec.status() == ReportStatus.RESOLVED || spec.status() == ReportStatus.CLOSED) {
-            report.setResolvedAt(java.time.LocalDateTime.now());
+            // Realistic resolution turnaround time (16 to 38 hours after approval)
+            long turnaroundHours = 16L + ((sequence * 7L) % 24L);
+            report.setResolvedAt(report.getApprovedAt().plusHours(turnaroundHours));
         }
         if (spec.status() == ReportStatus.CLOSED) {
-            report.setClosedAt(java.time.LocalDateTime.now());
+            report.setClosedAt(report.getResolvedAt().plusHours(4L));
         }
         if (spec.status() == ReportStatus.REJECTED) {
             report.setRejectionReason(spec.rejectionReason());
@@ -497,5 +507,185 @@ public class MockDataSeeder implements CommandLineRunner {
 
         user.setScorePoints(pointTransactionRepository.sumPointsByUserId(user.getId()));
         userRepository.save(user);
+    }
+
+    private void seedBackupUserAccounts(Role citizenRole, Role staffRole, Map<String, Department> departments) {
+        record BackupUserSpec(String name, String email, String phone, String dob, String nrc,
+                              String deptName, String hash, Role role, AccountStatus status, int scorePoints) {}
+
+        List<BackupUserSpec> specs = List.of(
+            new BackupUserSpec("Htoo Myat Min Eain", "htoomyatmin461@gmail.com", "+959670753212", "2006-05-27", "6/MAMANA(N)245086",
+                null, "$2a$10$AuA23WAFwYnSAOLJy3OcdeFdrwuSVm619l4s4dsNcCIe79i7pDgPW", citizenRole, AccountStatus.APPROVED, 158),
+            new BackupUserSpec("Phyu Thwe Khin", "PTK252562@gmail.com", "09123456789", null, null,
+                "Roads & Bridges Department", "$2a$10$6FJDhmUUdmGeMYvZ.vbqBOfkOFBQSjyQQ45I2gH1.7ZzLXqSpZrUm", staffRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("Mg Mg", "mglay@gmail.com", "0923434213", "2006-05-27", "6/MAMANA(N)254312",
+                null, "$2a$10$sxq9fDyzOsZJyReqJbIv/OC5jFfYUKCkf3WReepudZby8b/DPzRrK", citizenRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("Ko Aung Htoo Pyae", "aunggyi@gmail.com", "0946445212", null, null,
+                "Buildings Department", "$2a$10$YZzhwrO/K4A56PiQ4h5B2OPlb6sY8tpQQ.AP8uO0sWeggT.Ao7OHa", staffRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("Aung Aung ", "aungaung@gmail.com", "+959612343", "2013-09-03", "12/MAMANA(N)245321",
+                null, "$2a$10$QxONV2MnuGcjORyg6Z/jHOvP/C30sN7rMEA6beLxqGmG6OT6EW1k.", citizenRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("Thaw Thaw Tun", "thawtunthaw@gmail.com", "+959123345573", null, null,
+                "Roads & Bridges Department", "$2a$10$AvHl6mxu0uWwvYjwzhaXFe7WBPid/CcFygVI4qLRM9nFD51RG9xE.", staffRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("Local Profile Test 2", "localprofiletest002@example.com", null, "2000-01-01", "6/MAMANA(N)777777",
+                null, "$2a$10$2ETua.dMMt5gYZl6lUm2ReSU0jVfaPrMAxqnQQbrWKBTgXikQ4XfO", citizenRole, AccountStatus.PENDING, 0),
+            new BackupUserSpec("Hamriley", "ham123@gmail.com", "+959521231231", "2009-09-10", "6/MAMANA(N)452123",
+                null, "$2a$10$TK7wFX8gMAgImGhyKWHTeujzUr8edxGj7MHuyKJopcItGQ63KKk76", citizenRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("aye chan khin ", "ack@gmail.com", "+959245657955", null, null,
+                "Buildings Department", "$2a$10$9SqDc5hlyhv0AD6sQfY6j.0TLeOOsuolhJAa87OyfVt8mRiPOJETC", staffRole, AccountStatus.APPROVED, 0),
+            new BackupUserSpec("PTK", "ptk@gmail.com", "+959567673452", "2009-09-01", "6/MAMANA(N)457434",
+                null, "$2a$10$pcTne.1ivRs.3hoRO5EyjuHaVql9iMzjB79KthGnJZpXlS5aXlG1y", citizenRole, AccountStatus.APPROVED, 0)
+        );
+
+        for (BackupUserSpec s : specs) {
+            if (userRepository.findByEmail(s.email()).isPresent()) {
+                continue;
+            }
+            User u = new User();
+            u.setFullName(s.name());
+            u.setEmail(s.email());
+            u.setPhone(s.phone());
+            u.setPasswordHash(s.hash());
+            u.setRole(s.role());
+            u.setAccountStatus(s.status());
+            if (s.dob() != null) {
+                u.setDateOfBirth(LocalDate.parse(s.dob()));
+            }
+            u.setNrcNumber(s.nrc());
+            if (s.deptName() != null && departments.containsKey(s.deptName())) {
+                u.setDepartmentId(departments.get(s.deptName()).getId());
+            }
+            u.setScorePoints(s.scorePoints());
+            u.setActive(true);
+            userRepository.save(u);
+        }
+    }
+
+    private void seedBackupReports(User admin, Map<String, Category> categories) {
+        User reporter = userRepository.findByEmail("htoomyatmin461@gmail.com").orElse(null);
+        if (reporter == null) return;
+
+        record CustomReportSpec(String code, String title, String description, String category,
+                                double lat, double lng, String address, ReportPriority priority,
+                                ReportStatus status, List<String> reportPhotos, List<String> resolutionPhotos) {}
+
+        List<CustomReportSpec> customSpecs = List.of(
+            new CustomReportSpec("RPT-2026-000031",
+                "လမ်းတစ်လျှောက်လုံးမှာ ရေညှိတွေ အရမ်းချောနေပါတယ်။ မနေ့ကဆိုရင် အဘိုးတစ်ယောက်…",
+                "လမ်းတစ်လျှောက်လုံးမှာ ရေညှိတွေ အရမ်းချောနေပါတယ်။ မနေ့ကဆိုရင် အဘိုးတစ်ယောက် ချော်လဲလို့ ပြန်ထူပေးခဲ့ရပါတယ်။ လူကြီးတွေအတွက် အန္တရာယ်အရမ်းများပါတယ်။ သက်ဆိုင်ရာက အမြန်ဆုံး လာရောက်ဖြေရှင်းပေးနိုင်ဖို့ မျှော်လင့်ပါတယ်။ \n\nကျေးဇူးတင်ပါတယ်။",
+                "Damaged Footpath or Pedestrian Bridge", 16.8564224, 96.1307872,
+                "Thamaing College Road, No (12) Ward, Hlaing, Yangon City, Yangon",
+                ReportPriority.NORMAL, ReportStatus.ASSIGNED,
+                List.of("/uploads/reports/9f6b600e-be74-4a24-8037-c0a66df37995.jpg"), List.of()),
+
+            new CustomReportSpec("RPT-2026-000032",
+                "အဆောက်အအုံးက ဟောင်းနေပါပြီ။ အန္တရာယ်ရှိပါတယ်။",
+                "အဆောက်အအုံးက ဟောင်းနေပါပြီ။ အန္တရာယ်ရှိပါတယ်။",
+                "Unsafe or Damaged Public Building", 16.8575304, 96.1298562,
+                "Min Dhama Road, No (12) Ward, Hlaing, Yangon City, Yangon",
+                ReportPriority.NORMAL, ReportStatus.RESOLVED,
+                List.of("/uploads/reports/0ac7c366-2747-45fc-8e5a-0a33d86425dc.webp", "/uploads/reports/7fe6f892-7109-4419-aa41-37889192505e.webp"),
+                List.of("/uploads/reports/2dc6f734-81cf-4219-b923-256ff2b4e9c4.jpg")),
+
+            new CustomReportSpec("RPT-2026-000033",
+                "အဆောက်အအုံက အရမ်းအိုဟောင်းနေပါပြီ။ ပြိုကျနိုင်ပါတယ်။",
+                "အဆောက်အအုံက အရမ်းအိုဟောင်းနေပါပြီ။ ပြိုကျနိုင်ပါတယ်။",
+                "Unsafe or Damaged Public Building", 16.8533205, 96.1410380,
+                "Parami Road, No (7) Ward-Ywar Tan Shey, Mayangone, Yangon City, Yangon",
+                ReportPriority.HIGH, ReportStatus.CLOSED,
+                List.of("/uploads/reports/6de10e37-cb06-4811-981b-c2b3e1db36d4.webp"),
+                List.of("/uploads/reports/03376c1a-9c35-457c-867e-858cfa006ed4.jpg")),
+
+            new CustomReportSpec("RPT-2026-000034",
+                "street damaged",
+                "street damaged",
+                "Damaged Footpath or Pedestrian Bridge", 16.8554832, 96.1350887,
+                "Basic Education School Road, Hlaing",
+                ReportPriority.NORMAL, ReportStatus.CLOSED,
+                List.of("/uploads/reports/a5a0ea34-2df6-4335-ae07-13e538ec2731.jpg",
+                        "/uploads/reports/ce17c973-05b7-4c33-a87b-ee42e97685a8.jpg",
+                        "/uploads/reports/4f5f6d6c-d299-49bc-90ce-a2ebaaa7ff8a.jpg"),
+                List.of("/uploads/reports/d53db1f5-bc9e-447a-8112-26a1af467953.jpg")),
+
+            new CustomReportSpec("RPT-2026-000035",
+                "ိ်ါိ််ါြိြ့",
+                "ိ်ါိ််ါြိြ့",
+                "Damaged Footpath or Pedestrian Bridge", 16.8554776, 96.1351173,
+                "Hlaing Township",
+                ReportPriority.NORMAL, ReportStatus.PENDING_APPROVAL,
+                List.of("/uploads/reports/ccf33c2b-b611-416d-a534-fa9a4b11bf23.jpg"), List.of()),
+
+            new CustomReportSpec("RPT-2026-000036",
+                "Structural damage —",
+                "Structural damage —",
+                "Unsafe or Damaged Public Building", 16.8554830, 96.1350945,
+                "Insein Road, Insein",
+                ReportPriority.NORMAL, ReportStatus.ASSIGNED,
+                List.of("/uploads/reports/5a51adb9-2d46-4a5c-9a7e-1127c21e035f.jpg"), List.of())
+        );
+
+        LocalDateTime now = LocalDateTime.now();
+        for (CustomReportSpec spec : customSpecs) {
+            if (reportRepository.existsByReportCode(spec.code())) {
+                continue;
+            }
+            Category cat = categories.get(spec.category());
+            if (cat == null) continue;
+            Department dept = cat.getDepartment();
+
+            Report r = new Report();
+            r.setReportCode(spec.code());
+            r.setTitle(spec.title());
+            r.setDescription(spec.description());
+            r.setCategory(cat);
+            r.setReporter(reporter);
+            r.setLatitude(BigDecimal.valueOf(spec.lat()));
+            r.setLongitude(BigDecimal.valueOf(spec.lng()));
+            r.setAddressText(spec.address());
+            r.setPriority(spec.priority());
+            r.setStatus(spec.status());
+
+            if (spec.status() != ReportStatus.PENDING_APPROVAL) {
+                r.setDepartment(dept);
+                r.setApprovedAt(now.minusDays(3).minusHours(4));
+                r.setApprovedBy(admin);
+            }
+            if (spec.status() == ReportStatus.RESOLVED || spec.status() == ReportStatus.CLOSED) {
+                r.setResolvedAt(r.getApprovedAt().plusHours(26));
+            }
+            if (spec.status() == ReportStatus.CLOSED) {
+                r.setClosedAt(r.getResolvedAt().plusHours(3));
+            }
+
+            r = reportRepository.save(r);
+
+            for (String photoUrl : spec.reportPhotos()) {
+                ReportImage img = new ReportImage();
+                img.setReport(r);
+                img.setImageUrl(photoUrl);
+                img.setImageType(ImageType.REPORT_PHOTO);
+                img.setUploadedBy(reporter);
+                reportImageRepository.save(img);
+            }
+
+            for (String photoUrl : spec.resolutionPhotos()) {
+                ReportImage img = new ReportImage();
+                img.setReport(r);
+                img.setImageUrl(photoUrl);
+                img.setImageType(ImageType.RESOLUTION_PHOTO);
+                img.setUploadedBy(admin);
+                reportImageRepository.save(img);
+            }
+
+            addHistory(r, null, ReportStatus.PENDING_APPROVAL, reporter, null);
+            if (spec.status() != ReportStatus.PENDING_APPROVAL) {
+                addHistory(r, ReportStatus.PENDING_APPROVAL, ReportStatus.ASSIGNED, admin, "Approved and routed to " + dept.getName());
+            }
+            if (spec.status() == ReportStatus.RESOLVED || spec.status() == ReportStatus.CLOSED) {
+                addHistory(r, ReportStatus.ASSIGNED, ReportStatus.RESOLVED, admin, "Resolved with photo proof.");
+            }
+            if (spec.status() == ReportStatus.CLOSED) {
+                addHistory(r, ReportStatus.RESOLVED, ReportStatus.CLOSED, reporter, "Citizen verified closure.");
+            }
+        }
     }
 }

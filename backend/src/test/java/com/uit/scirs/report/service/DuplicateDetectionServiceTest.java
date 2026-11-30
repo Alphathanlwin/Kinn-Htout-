@@ -71,7 +71,7 @@ class DuplicateDetectionServiceTest {
         org.mockito.Mockito.verify(reportRepository)
                 .findOpenCandidatesNear(eq(3L), excluded.capture(), any(), any(), any(), any());
         assertThat(excluded.getValue()).containsExactlyInAnyOrder(
-                ReportStatus.RESOLVED, ReportStatus.CLOSED, ReportStatus.REJECTED);
+                ReportStatus.PENDING_APPROVAL, ReportStatus.RESOLVED, ReportStatus.CLOSED, ReportStatus.REJECTED);
     }
 
     @Test

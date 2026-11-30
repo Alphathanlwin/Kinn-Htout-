@@ -20,6 +20,10 @@ public class NotificationMapper {
         if (entity.getReport() != null) {
             dto.setReportId(entity.getReport().getId());
             dto.setReportCode(entity.getReport().getReportCode());
+            dto.setAiTriageDecision(entity.getReport().getAiTriageDecision() != null
+                    ? entity.getReport().getAiTriageDecision().name() : null);
+            dto.setAiTriaged(entity.getReport().isAiTriaged());
+            dto.setAiConfidenceScore(entity.getReport().getAiConfidenceScore());
         }
         if (entity.getSubjectUser() != null) {
             dto.setSubjectUserId(entity.getSubjectUser().getId());

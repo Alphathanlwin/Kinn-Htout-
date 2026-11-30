@@ -545,6 +545,86 @@ class ReportControllerIntegrationTest {
                 .andExpect(status().isUnauthorized());
     }
 
+    @Test
+    void manualPriorityChangeBeforeApproveAndAssign_persistsAcrossStaffAndPublicEndpoints() throws Exception {
+        Department roads = departmentRepository.findByName("Roads & Bridges Department").orElseThrow();
+        Category pothole = categoryRepository.findByName("Pothole / Damaged Road Surface").orElseThrow();
+        User citizen = persistApprovedCitizen("priority-flow-citizen@example.com");
+        User staff = persistApprovedStaff("priority-flow-staff@example.com", roads.getId());
+        Report pending = persistReport(citizen, pothole, null, ReportStatus.PENDING_APPROVAL, "62.0000000", "62.0000000");
+
+        String adminJwt = adminToken();
+        String staffJwt = jwtUtil.generateToken(staff.getId(), staff.getEmail(), RoleName.STAFF.name(), roads.getId());
+        String citizenJwt = jwtUtil.generateToken(citizen.getId(), citizen.getEmail(), RoleName.CITIZEN.name(), null);
+
+        // 1. Admin changes default NORMAL priority to URGENT while PENDING_APPROVAL
+        mockMvc.perform(patch("/api/reports/" + pending.getId() + "/priority")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"priority\":\"URGENT\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.priority").value("URGENT"));
+
+        // 2. Admin assigns department & staff, then approves — URGENT must NOT revert to NORMAL
+        mockMvc.perform(patch("/api/reports/" + pending.getId() + "/assign")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"departmentId\":" + roads.getId() + ",\"staffId\":" + staff.getId() + "}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.priority").value("URGENT"));
+
+        mockMvc.perform(patch("/api/reports/" + pending.getId() + "/approve")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("ASSIGNED"))
+                .andExpect(jsonPath("$.priority").value("URGENT"));
+
+        // 3. Admin overrides priority to HIGH — verify Staff & Public endpoints all reflect HIGH
+        mockMvc.perform(patch("/api/reports/" + pending.getId() + "/priority")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + adminJwt)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"priority\":\"HIGH\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.priority").value("HIGH"));
+
+        mockMvc.perform(get("/api/reports/" + pending.getId())
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffJwt))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.priority").value("HIGH"));
+
+        String staffListBody = mockMvc.perform(get("/api/reports").param("size", "50")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffJwt))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode staffItem = findById(new ObjectMapper().readTree(staffListBody).get("content"), pending.getId());
+        assertThat(staffItem).isNotNull();
+        assertThat(staffItem.get("priority").asText()).isEqualTo("HIGH");
+
+        String staffMapBody = mockMvc.perform(get("/api/reports/map")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + staffJwt))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode staffPin = findById(new ObjectMapper().readTree(staffMapBody), pending.getId());
+        assertThat(staffPin).isNotNull();
+        assertThat(staffPin.get("priority").asText()).isEqualTo("HIGH");
+
+        String publicMapBody = mockMvc.perform(get("/api/reports/map/public")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + citizenJwt))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode publicPin = findById(new ObjectMapper().readTree(publicMapBody), pending.getId());
+        assertThat(publicPin).isNotNull();
+        assertThat(publicPin.get("priority").asText()).isEqualTo("HIGH");
+
+        String publicFeedBody = mockMvc.perform(get("/api/reports/public").param("size", "50")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + citizenJwt))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode feedItem = findById(new ObjectMapper().readTree(publicFeedBody).get("content"), pending.getId());
+        assertThat(feedItem).isNotNull();
+        assertThat(feedItem.get("priority").asText()).isEqualTo("HIGH");
+    }
+
     private static JsonNode findById(JsonNode content, long id) {
         for (JsonNode node : content) {
             if (node.get("id").asLong() == id) {
@@ -596,5 +676,19 @@ class ReportControllerIntegrationTest {
         citizen.setAccountStatus(AccountStatus.APPROVED);
         citizen.setActive(true);
         return userRepository.save(citizen);
+    }
+
+    private User persistApprovedStaff(String email, Long departmentId) {
+        Role staffRole = roleRepository.findByName(RoleName.STAFF).orElseThrow();
+
+        User staff = new User();
+        staff.setFullName("Test Staff");
+        staff.setEmail(email);
+        staff.setPasswordHash("bcrypt-hash");
+        staff.setRole(staffRole);
+        staff.setDepartmentId(departmentId);
+        staff.setAccountStatus(AccountStatus.APPROVED);
+        staff.setActive(true);
+        return userRepository.save(staff);
     }
 }

@@ -19,6 +19,7 @@ import com.uit.scirs.report.dto.ReportSubmissionResultDTO;
 import com.uit.scirs.report.entity.Report;
 import com.uit.scirs.report.entity.ReportConfirmation;
 import com.uit.scirs.report.entity.ReportImage;
+import com.uit.scirs.report.entity.ImageType;
 import com.uit.scirs.report.entity.ReportStatus;
 import com.uit.scirs.report.mapper.ReportMapper;
 import com.uit.scirs.report.repository.ReportConfirmationRepository;
@@ -70,7 +71,56 @@ class ReportServiceTest {
     @Mock NotificationService notificationService;
     @Mock DuplicateDetectionService duplicateDetectionService;
     @Mock ScoreService scoreService;
+    @Mock ReportWorkflowService reportWorkflowService;
+    @Mock AiTriageService aiTriageService;
     @InjectMocks ReportService reportService;
+
+    @Test
+    void recheckTriage_evaluatesOriginalStoredPhotoAndUsesApprovalWorkflow() {
+        Report report = new Report();
+        report.setId(42L);
+        report.setStatus(ReportStatus.PENDING_APPROVAL);
+        ReportImage photo = new ReportImage();
+        photo.setImageType(ImageType.REPORT_PHOTO);
+        photo.setImageUrl("/uploads/reports/original.jpg");
+        report.getImages().add(photo);
+        byte[] bytes = new byte[]{1, 2, 3};
+        var result = com.uit.scirs.report.dto.AiTriageResultDTO.autoRouted(90, 3L, "Roads", "Original evidence passed", List.of());
+        when(reportRepository.findById(42L)).thenReturn(Optional.of(report));
+        when(fileStorageService.read(photo.getImageUrl())).thenReturn(bytes);
+        when(aiTriageService.evaluateStoredImage(report, bytes)).thenReturn(result);
+        ReportDTO response = new ReportDTO();
+        response.setStatus("ASSIGNED");
+        when(reportWorkflowService.autoApproveByAi(report, result)).thenReturn(response);
+        assertThat(reportService.recheckTriage(42L).getStatus()).isEqualTo("ASSIGNED");
+        verify(reportWorkflowService).autoApproveByAi(report, result);
+        assertThat(result.getReasoning()).contains("administrator request");
+    }
+
+    @Test
+    void recheckTriage_cannotRewriteACompletedReport() {
+        Report report = new Report();
+        report.setStatus(ReportStatus.CLOSED);
+        when(reportRepository.findById(42L)).thenReturn(Optional.of(report));
+        assertThatThrownBy(() -> reportService.recheckTriage(42L)).isInstanceOf(BusinessRuleException.class);
+        verify(aiTriageService, never()).evaluateStoredImage(any(), any());
+    }
+
+    @Test
+    void submitReport_confirmationOutsideEligibleCandidates_doesNotAwardPoints() {
+        User citizen = approvedCitizen(7L);
+        CreateReportDTO dto = createDto(3L);
+        dto.setConfirmDuplicateOfId(42L);
+        when(userRepository.findById(7L)).thenReturn(Optional.of(citizen));
+        when(duplicateDetectionService.findPossibleDuplicates(dto.getLatitude(), dto.getLongitude(), dto.getCategoryId()))
+                .thenReturn(List.of());
+
+        assertThatThrownBy(() -> reportService.submitReport(dto, null, 7L))
+                .isInstanceOf(BusinessRuleException.class);
+
+        verify(reportConfirmationRepository, never()).save(any(ReportConfirmation.class));
+        verify(scoreService, never()).award(any(), any(), any());
+    }
 
     @Test
     void createReport_withApprovedCitizen_savesReportWithPendingApprovalStatusAndOwner() {
@@ -262,6 +312,10 @@ class ReportServiceTest {
         existing.setId(42L);
         CreateReportDTO dto = createDto(3L);
         dto.setConfirmDuplicateOfId(42L);
+        PossibleDuplicateDTO candidate = new PossibleDuplicateDTO();
+        candidate.setReportId(42L);
+        when(duplicateDetectionService.findPossibleDuplicates(dto.getLatitude(), dto.getLongitude(), dto.getCategoryId()))
+                .thenReturn(List.of(candidate));
 
         when(userRepository.findById(7L)).thenReturn(Optional.of(citizen));
         when(reportRepository.findById(42L)).thenReturn(Optional.of(existing));
@@ -287,6 +341,10 @@ class ReportServiceTest {
         existing.setId(42L);
         CreateReportDTO dto = createDto(3L);
         dto.setConfirmDuplicateOfId(42L);
+        PossibleDuplicateDTO candidate = new PossibleDuplicateDTO();
+        candidate.setReportId(42L);
+        when(duplicateDetectionService.findPossibleDuplicates(dto.getLatitude(), dto.getLongitude(), dto.getCategoryId()))
+                .thenReturn(List.of(candidate));
 
         when(userRepository.findById(7L)).thenReturn(Optional.of(citizen));
         when(reportRepository.findById(42L)).thenReturn(Optional.of(existing));

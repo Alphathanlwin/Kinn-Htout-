@@ -14,8 +14,7 @@ import java.time.LocalDateTime;
  * rule that only {@code ReportWorkflowService} mutates report state.
  *
  * <p>Score = category severity weight (1–5) + duplicate-count bonus (0/2/4,
- * always 0 for now — {@code duplicateCount} is accepted ahead of future
- * duplicate-detection work) + report-age bonus (0/1/2). Thresholds: score
+ * from confirmed duplicates) + report-age bonus (0/1/2). Thresholds: score
  * &gt;= 8 -&gt; URGENT, &gt;= 5 -&gt; HIGH, &gt;= 3 -&gt; NORMAL, else LOW.
  */
 @Service

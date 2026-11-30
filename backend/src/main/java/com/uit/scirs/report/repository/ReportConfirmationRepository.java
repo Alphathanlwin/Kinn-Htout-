@@ -8,4 +8,6 @@ import org.springframework.stereotype.Repository;
 public interface ReportConfirmationRepository extends JpaRepository<ReportConfirmation, Long> {
 
     boolean existsByReportIdAndCitizenId(Long reportId, Long citizenId);
+
+    long countByReportId(Long reportId);
 }

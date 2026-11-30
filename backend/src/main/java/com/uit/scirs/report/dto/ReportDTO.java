@@ -13,6 +13,16 @@ public class ReportDTO {
     private String title;
     private String description;
     private String status;
+    private String rejectionReason;
+
+    public String getRejectionReason() {
+        return rejectionReason;
+    }
+
+    public void setRejectionReason(String rejectionReason) {
+        this.rejectionReason = rejectionReason;
+    }
+
     private String priority;
     private Integer priorityScore;
     private BigDecimal latitude;

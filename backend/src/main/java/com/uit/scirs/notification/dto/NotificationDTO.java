@@ -11,6 +11,17 @@ public class NotificationDTO {
     private boolean read;
     private Long reportId;
     private String reportCode;
+    private String aiTriageDecision;
+    private boolean aiTriaged;
+    private Integer aiConfidenceScore;
+
+    public String getAiTriageDecision() { return aiTriageDecision; }
+    public void setAiTriageDecision(String value) { this.aiTriageDecision = value; }
+    public boolean isAiTriaged() { return aiTriaged; }
+    public void setAiTriaged(boolean value) { this.aiTriaged = value; }
+    public Integer getAiConfidenceScore() { return aiConfidenceScore; }
+    public void setAiConfidenceScore(Integer value) { this.aiConfidenceScore = value; }
+
     private Long subjectUserId;
     private Integer rating;
     private LocalDateTime createdAt;

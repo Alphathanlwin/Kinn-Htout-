@@ -47,6 +47,7 @@ import static org.mockito.Mockito.when;
 @ExtendWith(MockitoExtension.class)
 class ReportWorkflowServiceTest {
 
+    @Mock com.uit.scirs.report.repository.ReportConfirmationRepository reportConfirmationRepository;
     @Mock ReportRepository reportRepository;
     @Mock ReportImageRepository reportImageRepository;
     @Mock UserRepository userRepository;
@@ -125,6 +126,9 @@ class ReportWorkflowServiceTest {
         Department roads = department(2L, "Roads & Bridges Department");
         Report report = report(10L, from, category(1L, "Pothole", roads));
         report.setDepartment(roads);
+        if (from == ReportStatus.RESOLVED) {
+            report.setResolvedAt(java.time.LocalDateTime.now().minusDays(1));
+        }
         User staff = user(50L, RoleName.STAFF, 2L);
 
         lenient().when(reportRepository.findById(10L)).thenReturn(Optional.of(report));
@@ -140,6 +144,10 @@ class ReportWorkflowServiceTest {
         if (allowed) {
             ReportDTO result = workflowService.changeStatus(10L, dto, currentUser(50L, RoleName.STAFF, 2L));
             assertThat(result.getStatus()).isEqualTo(to.name());
+            if (from == ReportStatus.RESOLVED && to == ReportStatus.IN_PROGRESS) {
+                assertThat(report.getResolvedAt()).isNull();
+                assertThat(report.getClosedAt()).isNull();
+            }
         } else {
             assertThatThrownBy(() -> workflowService.changeStatus(10L, dto, currentUser(50L, RoleName.STAFF, 2L)))
                     .isInstanceOf(InvalidStatusTransitionException.class);
@@ -198,6 +206,32 @@ class ReportWorkflowServiceTest {
         workflowService.updatePriority(10L, dto, currentUser(50L, RoleName.STAFF, 2L));
 
         assertThat(report.getPriority()).isEqualTo(ReportPriority.URGENT);
+        assertThat(report.isPriorityOverridden()).isTrue();
+    }
+
+    @Test
+    void approve_preservesManualPrioritySetWhilePendingApproval() {
+        Department roads = department(2L, "Roads & Bridges Department");
+        Category pothole = category(1L, "Pothole / Damaged Road Surface", roads);
+        Report report = report(10L, ReportStatus.PENDING_APPROVAL, pothole);
+        User admin = user(99L, RoleName.ADMIN, null);
+
+        when(reportRepository.findById(10L)).thenReturn(Optional.of(report));
+        when(userRepository.findById(99L)).thenReturn(Optional.of(admin));
+        when(priorityService.calculate(pothole, 0, report.getCreatedAt()))
+                .thenReturn(new PriorityService.PriorityResult(ReportPriority.NORMAL, 4));
+        when(reportRepository.save(any(Report.class))).thenAnswer(i -> i.getArgument(0));
+        when(reportMapper.toDTO(any(Report.class))).thenAnswer(i -> dtoFor(i.getArgument(0)));
+
+        UpdateReportPriorityDTO priorityDto = new UpdateReportPriorityDTO();
+        priorityDto.setPriority("URGENT");
+        workflowService.updatePriority(10L, priorityDto, currentUser(99L, RoleName.ADMIN, null));
+
+        ReportDTO result = workflowService.approve(10L, currentUser(99L, RoleName.ADMIN, null));
+
+        assertThat(result.getStatus()).isEqualTo("ASSIGNED");
+        assertThat(report.getPriority()).isEqualTo(ReportPriority.URGENT);
+        assertThat(report.getPriorityScore()).isEqualTo(4);
     }
 
     @Test

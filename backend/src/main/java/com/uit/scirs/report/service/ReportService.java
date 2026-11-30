@@ -128,7 +128,7 @@ public class ReportService {
         }
 
         if (dto.getConfirmDuplicateOfId() != null) {
-            return confirmDuplicate(dto.getConfirmDuplicateOfId(), citizen);
+            return confirmDuplicate(dto, citizen);
         }
 
         boolean forceCreate = Boolean.TRUE.equals(dto.getForceCreate());
@@ -146,7 +146,14 @@ public class ReportService {
         return ReportSubmissionResultDTO.created(created);
     }
 
-    private ReportSubmissionResultDTO confirmDuplicate(Long existingReportId, User citizen) {
+    private ReportSubmissionResultDTO confirmDuplicate(CreateReportDTO dto, User citizen) {
+        Long existingReportId = dto.getConfirmDuplicateOfId();
+        boolean eligible = duplicateDetectionService.findPossibleDuplicates(
+                dto.getLatitude(), dto.getLongitude(), dto.getCategoryId()).stream()
+                .anyMatch(candidate -> existingReportId.equals(candidate.getReportId()));
+        if (!eligible) {
+            throw new BusinessRuleException("Choose an active, public report of the same category within 100 metres.");
+        }
         Report existing = findEntity(existingReportId);
 
         if (reportConfirmationRepository.existsByReportIdAndCitizenId(existingReportId, citizen.getId())) {
@@ -159,8 +166,14 @@ public class ReportService {
         reportConfirmationRepository.save(confirmation);
 
         scoreService.award(citizen, PointReason.CONFIRMATION_GIVEN, existing);
+        reportWorkflowService.refreshConfirmedPriority(existing);
 
-        return ReportSubmissionResultDTO.confirmed(reportMapper.toDTO(existing));
+        ReportDTO confirmed = reportMapper.toDTO(existing);
+        if (existing.isAnonymous() && !citizen.getId().equals(existing.getReporter().getId())) {
+            confirmed.setReporterId(null);
+            confirmed.setReporterName(null);
+        }
+        return ReportSubmissionResultDTO.confirmed(confirmed);
     }
 
     /** Unconditional creation — always persists a new report. Called directly by tests and internally by {@link #submitReport}. */
@@ -230,6 +243,25 @@ public class ReportService {
 
         notificationService.notifyNewReport(saved);
         return reportMapper.toDTO(saved);
+    }
+
+    /** Admin-requested recheck uses the report's original photo and original text. */
+    @Transactional
+    public ReportDTO recheckTriage(Long reportId) {
+        Report report = findEntity(reportId);
+        if (report.getStatus() != ReportStatus.PENDING_APPROVAL) {
+            throw new BusinessRuleException("Only reports awaiting approval can be rechecked.");
+        }
+        ReportImage photo = report.getImages().stream()
+                .filter(image -> image.getImageType() == ImageType.REPORT_PHOTO)
+                .findFirst().orElseThrow(() -> new BusinessRuleException("The original report photo is required."));
+        AiTriageResultDTO result = aiTriageService.evaluateStoredImage(report, fileStorageService.read(photo.getImageUrl()));
+        if (result == null) throw new BusinessRuleException("Automatic triage is disabled.");
+        result.setReasoning("Rechecked original report evidence at administrator request. " + result.getReasoning());
+        if (result.getDecision() == AiTriageDecision.AUTO_ROUTED) {
+            return reportWorkflowService.autoApproveByAi(report, result);
+        }
+        return reportWorkflowService.recordAiTriageAssessment(report, result);
     }
 
     @Transactional(readOnly = true)

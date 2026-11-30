@@ -61,7 +61,7 @@ public class ReportAssignmentService {
 
     @Transactional
     public ReportDTO assign(Long reportId, AssignReportDTO dto, CurrentUser admin) {
-        if (dto.getDepartmentId() == null && dto.getStaffId() == null) {
+        if (dto.getDepartmentId() == null && !dto.isStaffIdProvided()) {
             throw new BusinessRuleException("Provide a departmentId and/or a staffId to reassign.");
         }
 
@@ -79,6 +79,15 @@ public class ReportAssignmentService {
             remarks.add("Reassigned to " + targetDepartment.getName() + " department.");
         }
 
+        if (report.getAssignedStaff() != null && targetDepartment != null
+                && !targetDepartment.getId().equals(report.getAssignedStaff().getDepartmentId())) {
+            report.setAssignedStaff(null);
+            remarks.add("Cleared staff assignment after department change.");
+        }
+        if (dto.isStaffIdProvided() && dto.getStaffId() == null) {
+            report.setAssignedStaff(null);
+            remarks.add("Staff assignment cleared.");
+        }
         if (dto.getStaffId() != null) {
             User staff = requireStaffInDepartment(dto.getStaffId(), targetDepartment);
             report.setAssignedStaff(staff);

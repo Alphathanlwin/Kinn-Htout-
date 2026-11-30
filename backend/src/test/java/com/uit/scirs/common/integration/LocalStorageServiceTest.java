@@ -58,4 +58,19 @@ class LocalStorageServiceTest {
         assertThat(storedFilename).isNotEqualTo("my-pothole-photo.jpg");
         assertThat(storedFilename).endsWith(".jpg");
     }
+    @Test
+    void read_returnsTheStoredOriginalBytes() {
+        LocalStorageService service = storageService(tempDir);
+        byte[] jpeg = new byte[]{(byte) 0xFF, (byte) 0xD8, (byte) 0xFF, 0, 1, 2};
+        String url = service.store(new MockMultipartFile("images", "test.jpg", "image/jpeg", jpeg), "reports");
+        assertThat(service.read(url)).isEqualTo(jpeg);
+    }
+
+    @Test
+    void read_rejectsTraversalAndNonLocalUrls() {
+        LocalStorageService service = storageService(tempDir);
+        assertThatThrownBy(() -> service.read("/uploads/../../secret.txt")).isInstanceOf(FileStorageException.class);
+        assertThatThrownBy(() -> service.read("https://example.com/image.jpg")).isInstanceOf(FileStorageException.class);
+    }
+
 }

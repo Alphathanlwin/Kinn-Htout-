@@ -38,7 +38,7 @@ public class ReportStatusHistory {
     private ReportStatus newStatus;
 
     @ManyToOne(fetch = FetchType.LAZY)
-    @JoinColumn(name = "changed_by", nullable = false)
+    @JoinColumn(name = "changed_by")
     private User changedBy;
 
     @Column

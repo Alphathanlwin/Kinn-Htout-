@@ -29,6 +29,7 @@ class AiTriageServiceTest {
     @BeforeEach
     void setUp() {
         aiTriageService = new AiTriageService();
+        org.springframework.test.util.ReflectionTestUtils.setField(aiTriageService, "aiEnabled", true);
 
         roadDepartment = new Department();
         roadDepartment.setId(10L);
@@ -38,6 +39,12 @@ class AiTriageServiceTest {
         roadCategory.setId(5L);
         roadCategory.setName("Pothole / Damaged Road Surface");
         roadCategory.setDepartment(roadDepartment);
+    }
+
+    @Test
+    void evaluate_whenDisabled_keepsManualApproval() {
+        org.springframework.test.util.ReflectionTestUtils.setField(aiTriageService, "aiEnabled", false);
+        assertThat(aiTriageService.evaluate(new Report(), List.of())).isNull();
     }
 
     @Test

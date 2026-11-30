@@ -32,7 +32,7 @@ public class DuplicateDetectionService {
     private static final int MAX_RESULTS = 5;
 
     private static final List<ReportStatus> TERMINAL_STATUSES =
-            List.of(ReportStatus.RESOLVED, ReportStatus.CLOSED, ReportStatus.REJECTED);
+            List.of(ReportStatus.PENDING_APPROVAL, ReportStatus.RESOLVED, ReportStatus.CLOSED, ReportStatus.REJECTED);
 
     private final ReportRepository reportRepository;
     private final ReportSupportRepository reportSupportRepository;

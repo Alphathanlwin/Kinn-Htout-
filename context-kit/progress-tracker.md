@@ -296,3 +296,30 @@ Append here as work proceeds, then mirror anything significant into `project-ove
 | KI-01 | `/frontend` was deleted from the repo in commit `3347e8a` ("fix: delete frontend files") | Every frontend `[x]` box in Phases 1–3, 5, 6, 7, 8 above is stale — there is currently no React app to run against the backend or the new mock data | | Open |
 | KI-02 | `api-standards.md` documents `415 Unsupported Media Type` for a non-image upload, but `LocalStorageService`'s validation always throws `FileStorageException`, which `GlobalExceptionHandler` maps to `400` for every case (unsupported content type, corrupted content, empty file) — there is no `415` path anywhere in the codebase | Minor — the API contract doc and the shipped behaviour disagree on one status code; not a functional bug (rejection still happens, citizen still gets a clear error), but a grader spot-checking `api-standards.md` against a live request will see `400`, not `415` | | Open — fix by either adding a dedicated content-type-mismatch branch that throws a `415`-mapped exception, or by correcting `api-standards.md`'s HTTP Status Codes table to say `400` |
 | KI-03 | This machine has no Maven install and `backend/` has no `mvnw`/`mvnw.cmd` wrapper (only `.mvn/`, missing the wrapper script/jar) | `mvn test` cannot be run at all in this environment — every session working here must review changes by reading code, not by executing the test suite, until a wrapper is added or Maven is installed | | Open — regenerate the wrapper (`mvn -N wrapper:wrapper`) from a machine that has Maven, commit `mvnw`/`mvnw.cmd`/`.mvn/wrapper/`, or install Maven directly on this machine |
+
+
+## Workflow fixes — 2026-10-30
+
+Implemented; automated tests and runtime verification deferred at the user's request.
+
+- Assignment distinguishes omitted staffId from explicit null; null clears assignment, and department changes clear staff belonging to another department (including AI overrides).
+- JWT requests reload current account status, active flag, role and department; suspended/deleted accounts cannot continue using existing tokens.
+- Local triage respects app.ai.enabled / AI_ENABLED (false by default); unreadable images require manual review. Unused external API-key field removed.
+- Duplicate suggestions exclude pending/nonpublic and terminal reports. Confirmation revalidates category, proximity and candidate eligibility before awarding points; anonymous reporter identity is masked in confirmation responses.
+- Approval priority uses persisted confirmation counts across manual, automatic and override approval paths; new confirmations can escalate priority without lowering a manual override.
+- ReportDTO exposes rejectionReason for detail screens.
+- Reopening a resolved report clears resolvedAt and closedAt.
+- Existing unit-test setup updated for current dependencies and enabled/disabled triage behavior. Tests NOT RUN in this session.
+
+
+## Local triage recheck — 2026-11-07
+
+- Dev profile enables local image/keyword triage by default; production default remains disabled.
+- Admin-only POST /api/reports/{id}/triage rechecks a pending report using its stored original photo and text. Passing cases use the existing auto-approval, department notification, score, status-history and audit path. Flagged evidence stays pending. Existing history is preserved.
+- Local storage safely reads original upload bytes; other providers explicitly reject unsupported rechecks. This is a local rules engine, not an external AI model.
+
+Verification: 32 focused backend tests passed (triage, report service, local photo storage); frontend production build passed. Original-evidence recheck of local test RPT-2026-000041 passed and moved it to ASSIGNED/AUTO_ROUTED in department 5. Receiving department staff access and NEW_REPORT notification verified through local API. No individual staff assignment was fabricated.
+
+## Notification review badges — 2026-11-07
+- Notification DTOs now expose the linked report's triage decision, triaged flag and confidence. Console notification badges use this data instead of guessing from words in notification messages.
+- Verified: backend mapper regression test passed; frontend notification badge regression test passed; local staff notification for RPT-2026-000041 returns AUTO_ROUTED. Read state was not modified by this fix.

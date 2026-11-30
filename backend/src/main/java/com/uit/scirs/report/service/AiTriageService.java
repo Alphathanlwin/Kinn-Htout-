@@ -14,15 +14,16 @@ import org.springframework.web.multipart.MultipartFile;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.io.ByteArrayInputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
 /**
- * AI-Assisted Image Analysis & Auto-Triage Engine for Kinn Htout.
+ * Local image-statistics and keyword triage for Kinn Htout.
+ * This implementation does not invoke an external AI model.
  *
  * <p>Implements multi-modal inspection:
  * <ol>
@@ -41,9 +42,7 @@ public class AiTriageService {
 
     private static final Logger log = LoggerFactory.getLogger(AiTriageService.class);
 
-    private static final int CONFIDENCE_AUTO_ROUTE_THRESHOLD = 85;
     private static final int MIN_IMAGE_DIMENSION = 200;
-    private static final long MIN_IMAGE_BYTES = 4096; // 4 KB
 
     // High-risk danger keywords that mandate administrator oversight (cannot be auto-routed without human check)
     private static final Set<String> HAZARD_KEYWORDS = Set.of(
@@ -69,15 +68,15 @@ public class AiTriageService {
     @Value("${app.ai.enabled:false}")
     private boolean aiEnabled;
 
-    @Value("${app.ai.api-key:}")
-    private String apiKey;
-
     /**
      * Evaluates a newly submitted report and its attached image files.
      */
     public AiTriageResultDTO evaluate(Report report, List<MultipartFile> images) {
+        if (!aiEnabled) {
+            return null; // Keep the standard administrator approval workflow.
+        }
         try {
-            return doEvaluate(report, images);
+            return evaluateStoredImage(report, images == null || images.isEmpty() ? null : images.get(0).getBytes());
         } catch (Exception ex) {
             log.error("AI Triage evaluation failed gracefully for report {}: {}", report.getReportCode(), ex.getMessage(), ex);
             // Fail-safe fallback: flag for human administrator review with explanatory note
@@ -87,7 +86,19 @@ public class AiTriageService {
         }
     }
 
-    private AiTriageResultDTO doEvaluate(Report report, List<MultipartFile> images) {
+    public AiTriageResultDTO evaluateStoredImage(Report report, byte[] imageBytes) {
+        if (!aiEnabled) return null;
+        try {
+            return doEvaluate(report, imageBytes);
+        } catch (Exception ex) {
+            log.warn("Stored-image triage failed for {}: {}", report.getReportCode(), ex.getMessage());
+            return AiTriageResultDTO.flagged(50, AiImageQuality.LOW_RESOLUTION,
+                    "Original photo could not be evaluated. Administrator review is required.",
+                    List.of("AI_EVALUATION_FALLBACK"));
+        }
+    }
+
+    private AiTriageResultDTO doEvaluate(Report report, byte[] imageBytes) {
         List<String> flags = new ArrayList<>();
         Category category = report.getCategory();
         Department department = category != null ? category.getDepartment() : null;
@@ -98,22 +109,21 @@ public class AiTriageService {
                 (report.getDescription() != null ? report.getDescription() : "")).toLowerCase(Locale.ROOT);
 
         // 1. Image Presence & Integrity Inspection
-        if (images == null || images.isEmpty()) {
+        if (imageBytes == null || imageBytes.length == 0) {
             flags.add("NO_IMAGE");
             return AiTriageResultDTO.flagged(40, AiImageQuality.NO_IMAGE,
                     "No photo provided with submission. Mandatory visual verification required by municipal administrator.",
                     flags);
         }
 
-        MultipartFile primaryImage = images.get(0);
-        if (primaryImage.isEmpty() || primaryImage.getSize() < 500) {
+        if (imageBytes.length < 500) {
             flags.add("LOW_RESOLUTION");
             return AiTriageResultDTO.flagged(45, AiImageQuality.LOW_RESOLUTION,
-                    "Uploaded image file size (" + primaryImage.getSize() + " bytes) is too small to reliably verify municipal issue.",
+                    "Uploaded image file size (" + imageBytes.length + " bytes) is too small to reliably verify municipal issue.",
                     flags);
         }
 
-        ImageClarityAnalysis clarity = analyzeImageClarity(primaryImage);
+        ImageClarityAnalysis clarity = analyzeImageClarity(imageBytes);
         if (clarity.quality == AiImageQuality.LOW_RESOLUTION) {
             flags.add("LOW_RESOLUTION");
             return AiTriageResultDTO.flagged(48, AiImageQuality.LOW_RESOLUTION,
@@ -212,8 +222,8 @@ public class AiTriageService {
         return Math.min(score, 96);
     }
 
-    private ImageClarityAnalysis analyzeImageClarity(MultipartFile file) {
-        try (InputStream in = file.getInputStream()) {
+    private ImageClarityAnalysis analyzeImageClarity(byte[] imageBytes) {
+        try (InputStream in = new ByteArrayInputStream(imageBytes)) {
             BufferedImage img = ImageIO.read(in);
             if (img == null) {
                 return new ImageClarityAnalysis(AiImageQuality.LOW_RESOLUTION, 0, 0, 0);
@@ -267,7 +277,7 @@ public class AiTriageService {
             return new ImageClarityAnalysis(AiImageQuality.CLEAR, w, h, stdDev);
         } catch (Exception ex) {
             log.warn("Could not inspect image pixels: {}", ex.getMessage());
-            return new ImageClarityAnalysis(AiImageQuality.CLEAR, 500, 500, 30.0);
+            return new ImageClarityAnalysis(AiImageQuality.LOW_RESOLUTION, 0, 0, 0);
         }
     }
 

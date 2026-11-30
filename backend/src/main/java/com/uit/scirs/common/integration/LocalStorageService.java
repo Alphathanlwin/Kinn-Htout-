@@ -43,6 +43,23 @@ public class LocalStorageService implements FileStorageService {
     }
 
     @Override
+    public byte[] read(String url) {
+        if (url == null || !url.startsWith("/uploads/")) {
+            throw new FileStorageException("Stored photo is not a local upload.");
+        }
+        Path target = storageRoot.resolve(url.substring("/uploads/".length())).normalize();
+        try {
+            if (!target.startsWith(storageRoot) || !Files.isRegularFile(target)
+                    || !target.toRealPath().startsWith(storageRoot.toRealPath())) {
+                throw new FileStorageException("Stored photo is unavailable.");
+            }
+            return Files.readAllBytes(target);
+        } catch (IOException ex) {
+            throw new FileStorageException("Failed to read the original report photo.");
+        }
+    }
+
+    @Override
     public void delete(String url) {
         if (url == null || !url.startsWith("/uploads/")) {
             return;

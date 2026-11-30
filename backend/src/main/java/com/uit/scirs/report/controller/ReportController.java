@@ -134,6 +134,12 @@ public class ReportController {
         return ResponseEntity.ok(reportService.getReportById(id, currentUser));
     }
 
+    @PostMapping("/{id}/triage")
+    @PreAuthorize("hasRole('ADMIN')")
+    public ResponseEntity<ReportDTO> recheckTriage(@PathVariable Long id) {
+        return ResponseEntity.ok(reportService.recheckTriage(id));
+    }
+
     @PatchMapping("/{id}/approve")
     @PreAuthorize("hasRole('ADMIN')")
     public ResponseEntity<ReportDTO> approve(@PathVariable Long id, @AuthenticationPrincipal CurrentUser currentUser) {
