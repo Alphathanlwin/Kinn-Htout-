@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import {
   Bar,
   BarChart,
@@ -9,13 +9,14 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ChevronDown, Info, TrendingUp } from "lucide-react";
+import { ChevronDown, Info, TrendingDown, TrendingUp } from "lucide-react";
 import { categoryIcon } from "@/lib/categoryIcons";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/app/providers/LanguageProvider";
+import { analyzeMonthlyTrends } from "../lib/dashboardAnalytics";
 
 /**
- * Custom Speech-Bubble Tooltip styled after Reference 1:
+ * Custom Speech-Bubble Tooltip:
  * Dark rounded speech bubble floating above the hovered bar with caret pointer.
  */
 function CustomChartTooltip({ active, payload, label }) {
@@ -27,13 +28,18 @@ function CustomChartTooltip({ active, payload, label }) {
       <p className="text-[11px] font-semibold text-neutral-300">{data.fullMonth ?? label}</p>
       {data.isUpcoming ? (
         <p className="mt-0.5 text-xs text-neutral-400">
-          Target Capacity: <span className="font-bold text-white">{data.maxTarget}</span>
+          Upcoming month
         </p>
       ) : (
-        <p className="mt-0.5 font-mono text-xs font-bold text-white">
-          {data.resolved} / {data.total}{" "}
-          <span className="text-[11px] font-normal text-neutral-400">resolved</span>
-        </p>
+        <div className="mt-0.5 space-y-0.5 font-mono text-xs">
+          <p className="font-bold text-white">
+            {data.total} <span className="text-[11px] font-normal text-neutral-400">reported</span>
+          </p>
+          <p className="text-[11px] text-neutral-300">
+            {data.resolved} / {data.total}{" "}
+            <span className="text-neutral-400">resolved</span>
+          </p>
+        </div>
       )}
       {/* Downward triangle caret */}
       <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 size-2 rotate-45 bg-neutral-900 border-r border-b border-white/10 dark:bg-black" />
@@ -42,11 +48,11 @@ function CustomChartTooltip({ active, payload, label }) {
 }
 
 /**
- * Custom X-Axis Tick styled after Reference 2:
- * Active current month (Oct) gets a pill badge highlight.
+ * Custom X-Axis Tick:
+ * Active current month gets a pill badge highlight.
  */
-function CustomXAxisTick({ x, y, payload }) {
-  const isCurrent = payload.value === "Oct";
+function CustomXAxisTick({ x, y, payload, currentMonth }) {
+  const isCurrent = Boolean(currentMonth && payload.value === currentMonth);
   return (
     <g transform={`translate(${x},${y})`}>
       {isCurrent ? (
@@ -92,39 +98,33 @@ function CustomXAxisTick({ x, y, payload }) {
 /**
  * Executive Activity & Resolution Overview Card.
  * Modeled after modern executive dashboards with capsule bars, background tracks,
- * top-right [Monthly | By Category] tab switcher, and clean 2026 year dropdown beside title.
+ * top-right [Monthly | By Category] tab switcher, and year selector beside title.
  */
-export default function ActivityOverviewCard({ monthlyTrends, categoryVolume = [] }) {
+export default function ActivityOverviewCard({
+  monthlyTrends,
+  categoryVolume = [],
+  reports = [],
+  summary = null,
+}) {
   const { t } = useLanguage();
   const [activeTab, setActiveTab] = useState("monthly"); // 'monthly' | 'categories'
-  const [selectedYear, setSelectedYear] = useState(monthlyTrends?.year ?? 2026);
+  const [selectedYear, setSelectedYear] = useState(
+    () => monthlyTrends?.year ?? new Date().getFullYear()
+  );
   const [isYearMenuOpen, setIsYearMenuOpen] = useState(false);
 
-  const trends = monthlyTrends ?? {
-    year: 2026,
-    yearLabel: "2026",
-    series: [
-      { month: "Jan", fullMonth: "January 2026", total: 15, resolved: 13, maxTarget: 35 },
-      { month: "Feb", fullMonth: "February 2026", total: 18, resolved: 15, maxTarget: 35 },
-      { month: "Mar", fullMonth: "March 2026", total: 22, resolved: 19, maxTarget: 35 },
-      { month: "Apr", fullMonth: "April 2026", total: 25, resolved: 22, maxTarget: 35 },
-      { month: "May", fullMonth: "May 2026", total: 28, resolved: 24, maxTarget: 35 },
-      { month: "Jun", fullMonth: "June 2026", total: 24, resolved: 21, maxTarget: 35 },
-      { month: "Jul", fullMonth: "July 2026", total: 29, resolved: 26, maxTarget: 35 },
-      { month: "Aug", fullMonth: "August 2026", total: 33, resolved: 29, maxTarget: 35 },
-      { month: "Sep", fullMonth: "September 2026", total: 27, resolved: 24, maxTarget: 35 },
-      { month: "Oct", fullMonth: "October 2026 (Current)", total: 32, resolved: 28, maxTarget: 35, isCurrent: true },
-      { month: "Nov", fullMonth: "November 2026 (Upcoming)", total: 0, resolved: 0, maxTarget: 35, isUpcoming: true },
-      { month: "Dec", fullMonth: "December 2026 (Upcoming)", total: 0, resolved: 0, maxTarget: 35, isUpcoming: true },
-    ],
-    avgMonthlyIntake: 25.1,
-    overallResolutionRate: 86.2,
-    growthRate: "+18.4%",
-  };
+  const trends = useMemo(() => {
+    if (monthlyTrends && reports.length === 0 && selectedYear === monthlyTrends.year) {
+      return monthlyTrends;
+    }
+    return analyzeMonthlyTrends(reports, summary ?? {}, selectedYear);
+  }, [monthlyTrends, reports, summary, selectedYear]);
+
+  const availableYears = trends.availableYears ?? [selectedYear];
 
   const sortedCategories = [...categoryVolume].sort((a, b) => b.reportCount - a.reportCount);
   const totalCategoryReports = sortedCategories.reduce((acc, c) => acc + (c.reportCount || 0), 0) || 1;
-  const topCategory = sortedCategories[0] ?? { categoryName: "Potholes / Roads", reportCount: 5 };
+  const topCategory = sortedCategories[0] ?? { categoryName: "No categories", reportCount: 0 };
 
   return (
     <div className="flex h-full flex-col justify-between rounded-xl border border-console-border/70 bg-surface shadow-[0_1px_2px_rgba(0,0,0,0.02)] overflow-hidden">
@@ -151,7 +151,7 @@ export default function ActivityOverviewCard({ monthlyTrends, categoryVolume = [
 
               {isYearMenuOpen && (
                 <div className="absolute left-0 top-full mt-1 z-30 w-24 rounded-lg border border-console-border bg-surface py-1 shadow-lg">
-                  {[2026, 2025, 2024].map((yr) => (
+                  {availableYears.map((yr) => (
                     <button
                       key={yr}
                       type="button"
@@ -213,12 +213,25 @@ export default function ActivityOverviewCard({ monthlyTrends, categoryVolume = [
                   ? `${trends.avgMonthlyIntake} ${t("Reports/mo")}`
                   : topCategory.categoryName}
               </span>
-              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-400 border border-emerald-500/20">
-                <TrendingUp className="size-3" />
-                {activeTab === "monthly"
-                  ? trends.growthRate
-                  : `${Math.round((topCategory.reportCount / totalCategoryReports) * 100)}% load`}
-              </span>
+              {(activeTab !== "monthly" || trends.growthRate != null) && (
+                <span
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-xs font-semibold border",
+                    activeTab === "monthly" && !trends.isPositiveGrowth
+                      ? "bg-amber-500/10 text-amber-600 dark:text-amber-400 border-amber-500/20"
+                      : "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/20"
+                  )}
+                >
+                  {activeTab === "monthly" && !trends.isPositiveGrowth ? (
+                    <TrendingDown className="size-3" />
+                  ) : (
+                    <TrendingUp className="size-3" />
+                  )}
+                  {activeTab === "monthly"
+                    ? trends.growthRate
+                    : `${Math.round((topCategory.reportCount / totalCategoryReports) * 100)}% load`}
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -243,7 +256,7 @@ export default function ActivityOverviewCard({ monthlyTrends, categoryVolume = [
                 dataKey="month"
                 axisLine={false}
                 tickLine={false}
-                tick={<CustomXAxisTick />}
+                tick={<CustomXAxisTick currentMonth={trends.currentMonthLabel} />}
                 interval={0}
               />
               <YAxis
@@ -258,7 +271,7 @@ export default function ActivityOverviewCard({ monthlyTrends, categoryVolume = [
               />
               {/* Capsule Bars with Background Tracks (Ref 1 & 2) */}
               <Bar
-                dataKey="resolved"
+                dataKey="total"
                 radius={[5, 5, 5, 5]}
                 barSize={18}
                 background={{ fill: "var(--surface-muted)", radius: [5, 5, 5, 5] }}

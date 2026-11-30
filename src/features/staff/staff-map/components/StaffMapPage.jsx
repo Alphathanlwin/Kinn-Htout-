@@ -1,10 +1,12 @@
-import { useState, useMemo, useCallback } from "react";
+import { useState, useMemo, useCallback, useEffect, useRef } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { useDepartmentName } from "@/hooks/useDepartmentName";
 import { useLanguage } from "@/app/providers/LanguageProvider";
+import { cn } from "@/lib/utils";
 import ReportMap from "@/components/map/ReportMap";
 import { useStaffDashboard } from "@/features/staff/staff-dashboard";
-import { useReportMap } from "@/features/report-map";
+import { useReportMap, ARCHIVED_REPORT_STATUSES } from "@/features/report-map";
 import StaffCommandHeader from "@/features/staff/staff-dashboard/components/StaffCommandHeader";
 import StaffReportInspector from "@/features/staff/staff-dashboard/components/StaffReportInspector";
 import StaffTriageDrawer from "@/features/staff/staff-dashboard/components/StaffTriageDrawer";
@@ -20,15 +22,18 @@ export default function StaffMapPage() {
   const { t } = useLanguage();
   const { user } = useAuth();
   const departmentName = useDepartmentName(user?.departmentId);
+  const [searchParams] = useSearchParams();
+  const handledFocusRef = useRef(null);
 
   // 1. Data Hooks
   const { summary, reports, analytics, isLoading, error, refetch } = useStaffDashboard();
-  const { pins: allPins } = useReportMap();
+  const { allPins } = useReportMap();
 
   // 2. Interactive GIS State
   const [selectedReport, setSelectedReport] = useState(null);
   const [selectedPinId, setSelectedPinId] = useState(null);
   const [isQueueOpen, setIsQueueOpen] = useState(true);
+  const [showCompleted, setShowCompleted] = useState(false);
   const [fitSignal, setFitSignal] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -92,9 +97,36 @@ export default function StaffMapPage() {
     return Array.from(reportDict.values());
   }, [reports, summary, allPins]);
 
+  const completedCount = useMemo(
+    () => unifiedReports.filter((r) => ARCHIVED_REPORT_STATUSES.has(r.status)).length,
+    [unifiedReports]
+  );
+
+  // Hide resolved/closed/rejected tickets from the live dispatch map by default;
+  // staff can reveal them on demand via the "Resolved & Closed" HUD toggle.
+  const visibleReports = useMemo(
+    () => (showCompleted ? unifiedReports : unifiedReports.filter((r) => !ARCHIVED_REPORT_STATUSES.has(r.status))),
+    [unifiedReports, showCompleted]
+  );
+
+  // Deep link from report detail (/staff/map?focus=<reportId>)
+  useEffect(() => {
+    const focus = searchParams.get("focus");
+    if (!focus || handledFocusRef.current === focus || unifiedReports.length === 0) return;
+    const focusId = Number(focus);
+    const target = unifiedReports.find((r) => r.id === focusId);
+    if (!target) return;
+    handledFocusRef.current = focus;
+    if (ARCHIVED_REPORT_STATUSES.has(target.status)) {
+      setShowCompleted(true);
+    }
+    setSelectedReport(target);
+    setSelectedPinId(target.id);
+  }, [searchParams, unifiedReports]);
+
   // Pins for the Leaflet Map
   const mapPins = useMemo(() => {
-    return unifiedReports
+    return visibleReports
       .filter((r) => r.latitude != null && r.longitude != null)
       .map((r) => ({
         id: r.id,
@@ -110,7 +142,7 @@ export default function StaffMapPage() {
         slaStatus: r.sla?.status,
         sla: r.sla,
       }));
-  }, [unifiedReports]);
+  }, [visibleReports]);
 
   // Total counts for header badges
   const filterCounts = useMemo(() => {
@@ -118,12 +150,13 @@ export default function StaffMapPage() {
     let inProgress = 0;
     let assigned = 0;
 
-    unifiedReports.forEach((r) => {
+    visibleReports.forEach((r) => {
       if (
-        r.priority === "URGENT" ||
-        r.priority === "HIGH" ||
-        r.sla?.status === "BREACHED" ||
-        r.sla?.status === "AT_RISK"
+        !ARCHIVED_REPORT_STATUSES.has(r.status) &&
+        (r.priority === "URGENT" ||
+          r.priority === "HIGH" ||
+          r.sla?.status === "BREACHED" ||
+          r.sla?.status === "AT_RISK")
       ) {
         urgent++;
       }
@@ -132,12 +165,23 @@ export default function StaffMapPage() {
     });
 
     return {
-      all: unifiedReports.length,
+      all: visibleReports.length,
       urgent,
       inProgress,
       assigned,
     };
-  }, [unifiedReports]);
+  }, [visibleReports]);
+
+  const handleToggleCompleted = useCallback(() => {
+    setShowCompleted((prev) => {
+      const next = !prev;
+      if (!next && selectedReport && ARCHIVED_REPORT_STATUSES.has(selectedReport.status)) {
+        setSelectedReport(null);
+        setSelectedPinId(null);
+      }
+      return next;
+    });
+  }, [selectedReport]);
 
   const handleSelectReport = useCallback((report) => {
     setSelectedReport(report);
@@ -171,7 +215,7 @@ export default function StaffMapPage() {
       <div
         className={cn(
           "absolute inset-0 z-0 transition-all duration-200",
-          isQueueOpen && "[&_.leaflet-bottom.leaflet-right]:!right-[405px]"
+          isQueueOpen && "[&_.leaflet-bottom.leaflet-left]:!left-[405px]"
         )}
       >
         <ReportMap
@@ -183,17 +227,19 @@ export default function StaffMapPage() {
           fitToPins
           fitSignal={fitSignal}
           zoomControlPosition="bottomright"
-          switcherClassName={isQueueOpen ? "!right-[465px] transition-all duration-200" : "transition-all duration-200"}
+          switcherClassName={isQueueOpen ? "!left-[365px] sm:!left-[405px] transition-all duration-200" : "transition-all duration-200"}
         />
       </div>
 
       {/* 2. Floating Streamlined Command Header HUD */}
       <StaffCommandHeader
-        departmentName={departmentName}
         analytics={analytics}
         filterCounts={filterCounts}
         isQueueOpen={isQueueOpen}
         onToggleQueue={() => setIsQueueOpen(!isQueueOpen)}
+        showCompleted={showCompleted}
+        onToggleShowCompleted={handleToggleCompleted}
+        completedCount={completedCount}
         onFitMap={handleFitZone}
         onRefresh={handleManualRefresh}
         isRefreshing={isRefreshing}
@@ -212,7 +258,7 @@ export default function StaffMapPage() {
       <StaffTriageDrawer
         isOpen={isQueueOpen}
         onClose={() => setIsQueueOpen(false)}
-        reports={unifiedReports}
+        reports={visibleReports}
         selectedReportId={selectedPinId}
         onSelectReport={handleSelectReport}
       />

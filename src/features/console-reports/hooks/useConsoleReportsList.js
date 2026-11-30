@@ -29,7 +29,7 @@ export function useConsoleReportsList(initialFilters = {}) {
   const [search, setSearch] = useState("");
   const [status, setStatus] = useState(initialFilters.status ?? "ALL");
   const [categoryId, setCategoryId] = useState("ALL");
-  const [departmentId, setDepartmentId] = useState("ALL");
+  const [departmentId, setDepartmentId] = useState(initialFilters.departmentId ?? "ALL");
   const [priority, setPriority] = useState("ALL");
   const debouncedSearch = useDebounce(search, 300);
 

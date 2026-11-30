@@ -49,7 +49,7 @@ export default function StaffReportInspector({ report, onClose, onCenterOnMap })
   return (
     <aside
       aria-label={t("Report Inspector")}
-      className="pointer-events-auto absolute top-20 left-3 right-3 sm:left-5 sm:right-auto sm:w-[420px] z-[550] flex flex-col rounded-2xl border border-console-border bg-surface p-4 shadow-xl animate-in fade-in-50 slide-in-from-top-3 duration-200"
+      className="pointer-events-auto absolute top-16 sm:top-18 left-3 right-3 sm:right-4 sm:left-auto sm:w-[420px] z-[550] flex flex-col rounded-2xl border border-console-border bg-surface p-4 shadow-xl animate-in fade-in-50 slide-in-from-right-3 duration-200"
     >
       {/* Top Header Row */}
       <div className="flex items-start justify-between gap-3 pb-3 border-b border-console-border/60">

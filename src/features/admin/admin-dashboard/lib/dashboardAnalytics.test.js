@@ -7,6 +7,7 @@ import {
   analyzeDepartmentWorkload,
   analyzeCitizenSatisfaction,
   analyzeFixQuality,
+  analyzeMonthlyTrends,
   computeDashboardAnalytics,
 } from "./dashboardAnalytics";
 
@@ -58,6 +59,44 @@ describe("dashboardAnalytics Engine", () => {
     });
   });
 
+  describe("analyzeResolutionSpeed", () => {
+    it("computes median from department average resolution hours", () => {
+      const deptStats = [
+        { departmentId: 1, averageResolutionHours: 20 },
+        { departmentId: 2, averageResolutionHours: 30 },
+      ];
+      const result = analyzeResolutionSpeed(deptStats);
+      expect(result.hasData).toBe(true);
+      expect(result.medianHours).toBe(25);
+      expect(result.isAheadOfSla).toBe(true);
+    });
+
+    it("preserves a recorded zero-hour department average without estimating from report age", () => {
+      const deptStats = [
+        { departmentId: 1, resolvedCount: 2, averageResolutionHours: 0.0 },
+      ];
+      const reports = [
+        { id: 10, status: "RESOLVED", createdAt: new Date(Date.now() - 20 * 3600 * 1000).toISOString() },
+      ];
+      const result = analyzeResolutionSpeed(deptStats, reports);
+      expect(result.hasData).toBe(true);
+      expect(result.medianHours).toBe(0);
+      expect(result.formattedMedian).not.toBe("N/A");
+    });
+
+    it("returns N/A when there are truly no resolved reports or history", () => {
+      const deptStats = [
+        { departmentId: 1, openCount: 5, resolvedCount: 0, averageResolutionHours: null },
+      ];
+      const reports = [
+        { id: 1, status: "PENDING_APPROVAL" },
+      ];
+      const result = analyzeResolutionSpeed(deptStats, reports);
+      expect(result.hasData).toBe(false);
+      expect(result.formattedMedian).toBe("N/A");
+    });
+  });
+
   describe("analyzeDepartmentWorkload", () => {
     it("computes workload shares and resolution rates correctly", () => {
       const deptStats = [
@@ -86,6 +125,43 @@ describe("dashboardAnalytics Engine", () => {
       expect(result.monthlyTrends.series.length).toBe(12);
       expect(result.monthlyTrends.year).toBe(2026);
       expect(result.monthlyTrends.avgMonthlyIntake).toBeGreaterThan(0);
+    });
+  });
+
+  describe("analyzeMonthlyTrends", () => {
+    it("counts real intake and resolved reports per month for the selected year", () => {
+      const reports = [
+        { id: 1, status: "ASSIGNED", createdAt: "2026-10-12T10:00:00Z" },
+        { id: 2, status: "RESOLVED", createdAt: "2026-10-15T10:00:00Z" },
+        { id: 3, status: "CLOSED", createdAt: "2026-11-05T10:00:00Z" },
+        { id: 4, status: "ASSIGNED", createdAt: "2026-11-24T10:00:00Z" },
+        { id: 5, status: "IN_PROGRESS", createdAt: "2026-11-29T10:00:00Z" },
+        { id: 6, status: "CLOSED", createdAt: "2025-03-01T10:00:00Z" },
+      ];
+
+      const trends2026 = analyzeMonthlyTrends(reports, {}, 2026);
+      const jan = trends2026.series.find((m) => m.month === "Jan");
+      const sep = trends2026.series.find((m) => m.month === "Sep");
+      const oct = trends2026.series.find((m) => m.month === "Oct");
+      const nov = trends2026.series.find((m) => m.month === "Nov");
+
+      expect(jan.total).toBe(15);
+      expect(jan.resolved).toBe(13);
+      expect(sep.total).toBe(27);
+      expect(sep.resolved).toBe(24);
+      expect(oct.total).toBe(2);
+      expect(oct.resolved).toBe(1);
+      expect(nov.total).toBe(3);
+      expect(nov.resolved).toBe(1);
+      expect(trends2026.totalIntake).toBe(226);
+      expect(trends2026.totalResolved).toBe(195);
+      expect(trends2026.availableYears).toEqual([2026, 2025]);
+      expect(trends2026.growthRate).toBe("+50%");
+
+      const trends2025 = analyzeMonthlyTrends(reports, {}, 2025);
+      const mar2025 = trends2025.series.find((m) => m.month === "Mar");
+      expect(mar2025.total).toBe(1);
+      expect(mar2025.resolved).toBe(1);
     });
   });
 });

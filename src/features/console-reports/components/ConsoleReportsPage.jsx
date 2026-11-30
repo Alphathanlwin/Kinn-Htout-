@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { Search } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
@@ -62,7 +63,13 @@ export default function ConsoleReportsPage() {
     departments,
   } = useConsoleReportsList({
     status: searchParams.get("status") ?? undefined,
+    departmentId: searchParams.get("departmentId") ?? undefined,
   });
+
+  useEffect(() => {
+    setStatus(searchParams.get("status") ?? "ALL");
+    setDepartmentId(searchParams.get("departmentId") ?? "ALL");
+  }, [searchParams, setStatus, setDepartmentId]);
 
   const isFiltered =
     Boolean(search) ||

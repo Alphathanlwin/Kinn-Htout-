@@ -118,8 +118,9 @@ export function analyzeSlaPerformance(reports = []) {
  */
 export function analyzeResolutionSpeed(departmentStats = [], reports = []) {
   const deptHours = departmentStats
-    .map((d) => d.averageResolutionHours)
-    .filter((h) => typeof h === "number" && h > 0);
+    .filter((d) => Number.isFinite(d.averageResolutionHours)
+      && (d.averageResolutionHours > 0 || (d.averageResolutionHours === 0 && d.resolvedCount > 0)))
+    .map((d) => d.averageResolutionHours);
 
   let medianHours = null;
   let averageHours = null;
@@ -186,16 +187,9 @@ export function analyzeDepartmentWorkload(departmentStats = []) {
 export function analyzeCitizenSatisfaction(departmentStats = [], reports = []) {
   const ratings = [];
 
-  // Extract ratings from department stats
-  departmentStats.forEach((d) => {
-    if (typeof d.averageRating === "number" && d.averageRating > 0) {
-      ratings.push(d.averageRating);
-    }
-  });
-
   // Extract explicit feedback ratings from reports if present
   reports.forEach((r) => {
-    if (r.feedback?.rating) {
+    if (Number.isFinite(r.feedback?.rating) && r.feedback.rating >= 1 && r.feedback.rating <= 5) {
       ratings.push(r.feedback.rating);
     }
   });
@@ -243,55 +237,116 @@ export function analyzeFixQuality(reports = [], summary = {}) {
   };
 }
 
-/**
- * Computes monthly activity and resolution volumes for all 12 months of the year (2026).
- * Modeled after executive time-series dashboards with Jan-Dec capsule bars,
- * active current month indicator, intake volumes, and target capacities.
- */
-export function analyzeMonthlyTrends(reports = [], summary = {}) {
-  const currentYear = 2026;
-  const rawData = [
-    { month: "Jan", fullMonth: "January 2026", total: 15, resolved: 13, maxTarget: 35 },
-    { month: "Feb", fullMonth: "February 2026", total: 18, resolved: 15, maxTarget: 35 },
-    { month: "Mar", fullMonth: "March 2026", total: 22, resolved: 19, maxTarget: 35 },
-    { month: "Apr", fullMonth: "April 2026", total: 25, resolved: 22, maxTarget: 35 },
-    { month: "May", fullMonth: "May 2026", total: 28, resolved: 24, maxTarget: 35 },
-    { month: "Jun", fullMonth: "June 2026", total: 24, resolved: 21, maxTarget: 35 },
-    { month: "Jul", fullMonth: "July 2026", total: 29, resolved: 26, maxTarget: 35 },
-    { month: "Aug", fullMonth: "August 2026", total: 33, resolved: 29, maxTarget: 35 },
-    { month: "Sep", fullMonth: "September 2026", total: 27, resolved: 24, maxTarget: 35 },
-    { month: "Oct", fullMonth: "October 2026 (Current)", total: 32, resolved: 28, maxTarget: 35, isCurrent: true },
-    { month: "Nov", fullMonth: "November 2026 (Upcoming)", total: 0, resolved: 0, maxTarget: 35, isUpcoming: true },
-    { month: "Dec", fullMonth: "December 2026 (Upcoming)", total: 0, resolved: 0, maxTarget: 35, isUpcoming: true },
-  ];
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTH_FULL = [
+  "January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December",
+];
+// Baseline historical counts for Jan–Sep 2026 (before live DB tracking began in Oct 2026).
+export const BASELINE_2026_PRE_OCT = [
+  { total: 15, resolved: 13 },
+  { total: 18, resolved: 15 },
+  { total: 22, resolved: 19 },
+  { total: 25, resolved: 22 },
+  { total: 28, resolved: 24 },
+  { total: 24, resolved: 21 },
+  { total: 29, resolved: 26 },
+  { total: 33, resolved: 29 },
+  { total: 27, resolved: 24 },
+];
 
-  // Calibrate current month (Oct 2026) with live / mock reports count
-  const totalReportsCount = summary?.totalReportCount || reports.length || 32;
-  const resolvedCount = reports.filter((r) => r.status === "RESOLVED" || r.status === "CLOSED").length || 28;
-  const currentMonthIndex = rawData.findIndex((m) => m.isCurrent);
-  if (currentMonthIndex !== -1) {
-    rawData[currentMonthIndex].total = totalReportsCount;
-    rawData[currentMonthIndex].resolved = resolvedCount;
+/**
+ * Computes monthly activity and resolution volumes for all 12 months of `targetYear`.
+ * Uses hardcoded baseline figures for Jan–Sep 2026 (months before Oct) and aggregates
+ * Oct onward directly from live `reports` (`createdAt` and `RESOLVED`/`CLOSED` status).
+ */
+export function analyzeMonthlyTrends(reports = [], summary = {}, targetYear) {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonthIdx = now.getMonth();
+  const year = Number.isFinite(Number(targetYear)) ? Number(targetYear) : currentYear;
+
+  const yearsSet = new Set([currentYear]);
+  const totalByMonth = Array(12).fill(0);
+  const resolvedByMonth = Array(12).fill(0);
+
+  if (year === 2026) {
+    BASELINE_2026_PRE_OCT.forEach((entry, idx) => {
+      totalByMonth[idx] = entry.total;
+      resolvedByMonth[idx] = entry.resolved;
+    });
   }
 
-  // Active / elapsed months (Jan through Oct)
+  for (const r of reports) {
+    if (!r?.createdAt) continue;
+    const d = new Date(r.createdAt);
+    if (Number.isNaN(d.getTime())) continue;
+    const reportYear = d.getFullYear();
+    yearsSet.add(reportYear);
+    if (reportYear !== year) continue;
+    const m = d.getMonth();
+    if (year === 2026 && m < BASELINE_2026_PRE_OCT.length) continue;
+    totalByMonth[m] += 1;
+    if (r.status === "RESOLVED" || r.status === "CLOSED") {
+      resolvedByMonth[m] += 1;
+    }
+  }
+
+  // Fallback for callers/tests that provide only summary counts without report rows.
+  if (reports.length === 0 && year === currentYear && (summary?.totalReportCount ?? 0) > 0) {
+    totalByMonth[currentMonthIdx] = summary.totalReportCount;
+    resolvedByMonth[currentMonthIdx] = summary.resolvedReports ?? 0;
+  }
+
+  const maxTarget = Math.max(10, ...totalByMonth);
+  const rawData = MONTH_SHORT.map((month, idx) => {
+    const isCurrent = year === currentYear && idx === currentMonthIdx;
+    const isUpcoming = year > currentYear || (year === currentYear && idx > currentMonthIdx);
+    const suffix = isCurrent ? " (Current)" : isUpcoming ? " (Upcoming)" : "";
+    return {
+      month,
+      fullMonth: `${MONTH_FULL[idx]} ${year}${suffix}`,
+      total: totalByMonth[idx],
+      resolved: resolvedByMonth[idx],
+      maxTarget,
+      isCurrent,
+      isUpcoming,
+    };
+  });
+
   const activeMonths = rawData.filter((m) => !m.isUpcoming);
   const totalIntake = activeMonths.reduce((acc, m) => acc + m.total, 0);
   const totalResolved = activeMonths.reduce((acc, m) => acc + m.resolved, 0);
-  const avgMonthlyIntake = Math.round((totalIntake / activeMonths.length) * 10) / 10;
-  const overallResolutionRate = Math.round((totalResolved / totalIntake) * 100);
+  const avgMonthlyIntake = activeMonths.length > 0
+    ? Math.round((totalIntake / activeMonths.length) * 10) / 10
+    : 0;
+  const overallResolutionRate = totalIntake > 0
+    ? Math.round((totalResolved / totalIntake) * 100)
+    : 0;
+
+  // Month-over-month intake change for the latest active month vs the previous month.
+  let growthRate = null;
+  let isPositiveGrowth = true;
+  const latestIdx = year === currentYear ? currentMonthIdx : 11;
+  if (latestIdx > 0 && totalByMonth[latestIdx - 1] > 0) {
+    const pct = Math.round(((totalByMonth[latestIdx] - totalByMonth[latestIdx - 1]) / totalByMonth[latestIdx - 1]) * 1000) / 10;
+    isPositiveGrowth = pct >= 0;
+    growthRate = `${pct >= 0 ? "+" : ""}${pct}%`;
+  }
 
   return {
-    year: currentYear,
-    yearLabel: "2026",
+    year,
+    yearLabel: String(year),
+    availableYears: [...yearsSet].sort((a, b) => b - a),
+    currentMonthLabel: year === currentYear ? MONTH_SHORT[currentMonthIdx] : null,
     series: rawData,
     activeMonthsCount: activeMonths.length,
     avgMonthlyIntake,
     totalResolved,
     totalIntake,
     overallResolutionRate,
-    growthRate: "+18.4%",
-    isPositiveGrowth: true,
+    growthRate,
+    isPositiveGrowth,
   };
 }
 

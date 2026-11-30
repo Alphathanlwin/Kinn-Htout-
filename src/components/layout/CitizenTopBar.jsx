@@ -77,7 +77,9 @@ export default function CitizenTopBar() {
         >
           <Bell className="size-5" />
           {unreadCount > 0 && (
-            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-background" />
+            <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-background">
+              {unreadCount > 9 ? "9+" : unreadCount}
+            </span>
           )}
         </Link>
         <Link

@@ -20,6 +20,9 @@ import { SettingsPage } from "@/features/settings";
 const ConsoleMapPage = lazy(() =>
   import("@/features/console-map").then((m) => ({ default: m.ConsoleMapPage }))
 );
+const SummaryReportsPage = lazy(() =>
+  import("@/features/console-summary-reports").then((m) => ({ default: m.SummaryReportsPage }))
+);
 
 /** Routes under /admin — Admin role only. */
 export default function AdminRoutes() {
@@ -29,6 +32,7 @@ export default function AdminRoutes() {
         <Route index element={<AdminDashboardPage />} />
         <Route path="reports" element={<ConsoleReportsPage />} />
         <Route path="reports/:id" element={<ConsoleReportDetailPage />} />
+        <Route path="summary-reports" element={<SummaryReportsPage />} />
         <Route path="map" element={<ConsoleMapPage />} />
         <Route path="audit" element={<AuditLogsPage />} />
         <Route path="report-approvals" element={<AdminReportApprovalsPage />} />

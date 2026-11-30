@@ -10,7 +10,7 @@ export default function StaffWorkloadPanel({ categoryBreakdown = [], totalActive
   const { t } = useLanguage();
 
   return (
-    <div className="flex flex-col rounded-xl border border-console-border/70 bg-surface p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+    <div className="flex flex-col rounded-xl border border-slate-400 bg-surface p-5 dark:border-slate-600">
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="font-display text-sm font-semibold tracking-tight text-ink">
@@ -47,7 +47,7 @@ export default function StaffWorkloadPanel({ categoryBreakdown = [], totalActive
                 <div className="h-2 w-full rounded-full bg-surface-muted overflow-hidden">
                   <div
                     className="h-full rounded-full bg-brand transition-all duration-300"
-                    style={{ width: `${Math.max(6, cat.percentage)}%` }}
+                    style={{ width: `${cat.percentage}%` }}
                   />
                 </div>
               </div>

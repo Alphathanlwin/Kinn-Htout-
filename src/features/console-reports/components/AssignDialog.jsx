@@ -45,7 +45,7 @@ export default function AssignDialog({ open, onOpenChange, report, departments, 
     try {
       await onAssign({
         departmentId: Number(departmentId),
-        assignedStaffId: assignedStaffId === UNASSIGNED ? null : Number(assignedStaffId),
+        staffId: assignedStaffId === UNASSIGNED ? null : Number(assignedStaffId),
       });
       onOpenChange(false);
     } catch (err) {

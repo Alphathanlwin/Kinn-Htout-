@@ -48,7 +48,7 @@ describe("AdminDecisionSupportPanel Component", () => {
   it("renders recommendations with severity badges, reasons, and evidence", () => {
     renderWithProviders(<AdminDecisionSupportPanel recommendations={mockRecommendations} />);
 
-    expect(screen.getByText(/Decision Support & Operational Recommendations/i)).toBeInTheDocument();
+    expect(screen.getByText(/Priority queue/i)).toBeInTheDocument();
     expect(screen.getByText("2 Overdue Reports Exceeded Municipal SLA Target")).toBeInTheDocument();
     expect(screen.getByText(/Civic reports have exceeded their official resolution deadlines/i)).toBeInTheDocument();
     expect(screen.getByText(/Sample ticket codes: RPT-2026-0001/i)).toBeInTheDocument();
@@ -62,10 +62,11 @@ describe("AdminDecisionSupportPanel Component", () => {
       <AdminDecisionSupportPanel recommendations={mockRecommendations} onDismiss={handleDismiss} />
     );
 
-    const acknowledgeButtons = screen.getAllByRole("button", { name: /Acknowledge/i });
+    const acknowledgeButtons = screen.getAllByRole("button", { name: /Mark reviewed/i });
     fireEvent.click(acknowledgeButtons[0]);
 
     expect(handleDismiss).toHaveBeenCalledWith("rec-sla-1");
+    expect(screen.getByText("2 Overdue Reports Exceeded Municipal SLA Target")).toBeInTheDocument();
   });
 
   it("filters recommendations by severity when filter pills are clicked", () => {
@@ -89,6 +90,18 @@ describe("AdminDecisionSupportPanel Component", () => {
   it("renders healthy empty state when zero recommendations exist", () => {
     renderWithProviders(<AdminDecisionSupportPanel recommendations={[]} />);
 
-    expect(screen.getByText("All Municipal Operations Within Thresholds")).toBeInTheDocument();
+    expect(screen.getByText("No recommendations for the current database snapshot.")).toBeInTheDocument();
   });
+  it("shows a refresh failure instead of a healthy empty state", () => {
+    renderWithProviders(<AdminDecisionSupportPanel recommendations={[]} error="Reports unavailable" />);
+    expect(screen.getByRole("alert")).toHaveTextContent("Reports unavailable");
+    expect(screen.queryByText("No recommendations for the current database snapshot.")).not.toBeInTheDocument();
+  });
+
+  it("opens the specific report and names who should act", () => {
+    renderWithProviders(<AdminDecisionSupportPanel recommendations={[{ ...mockRecommendations[0], reportId: 42, reportCode: "RPT-42", rank: 1, owner: "Aye Aye", department: "Roads", actionLabel: "Open report & follow up", actionLink: "/admin/reports/42" }]} />);
+    expect(screen.getByText("Aye Aye")).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: /Open report & follow up/i })).toHaveAttribute("href", "/admin/reports/42");
+  });
+
 });

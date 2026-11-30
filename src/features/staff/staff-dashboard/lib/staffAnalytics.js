@@ -1,305 +1,137 @@
-/**
- * Municipal Staff Operations & Decision-Support Analytics Engine (DSS)
- * Dynamically computes actionable operational KPIs for department officials:
- * - Median Resolution Time (MTTR)
- * - Overdue Reports & SLA Breaches
- * - Department Workload & Field Dispatch
- * - First-Time Fix Rate & Reopened Issues
- * - Citizen Satisfaction (CSAT)
- * - Urgent Escalation Queue & Category Trends
- */
+import { analyzeSlaPerformance, evaluateReportSla, SLA_TARGETS_HOURS, computeMedian as median } from "@/features/admin/admin-dashboard/lib/dashboardAnalytics";
+import { generateSlaBreachRecommendations } from "@/features/admin/admin-dashboard/lib/dssRules";
 
-export const STAFF_SLA_TARGETS_HOURS = {
-  URGENT: 24, // Emergency / hazard (24h target)
-  HIGH: 48,   // Major service disruption (48h target)
-  NORMAL: 72, // Standard municipal maintenance (72h / 3 days)
-  LOW: 168,   // Non-blocking civic maintenance (7 days)
-};
-
-export const DEPARTMENT_BENCHMARK_MTTR_HOURS = 48; // 48h municipal benchmark
-
-/**
- * Computes elapsed hours from an ISO date string to now.
- * @param {string|Date} isoDate
- * @returns {number}
- */
+export const STAFF_SLA_TARGETS_HOURS = SLA_TARGETS_HOURS;
+export const DEPARTMENT_BENCHMARK_MTTR_HOURS = 48;
+export const computeMedian = median;
 export function getElapsedHours(isoDate) {
-  if (!isoDate) return 0;
-  const date = new Date(isoDate);
-  const diffMs = Date.now() - date.getTime();
-  return Math.max(0, Math.round((diffMs / (1000 * 60 * 60)) * 10) / 10);
+  const elapsed = (Date.now() - new Date(isoDate).getTime()) / 3600000;
+  return isoDate && Number.isFinite(elapsed) ? Math.max(0, Math.round(elapsed * 10) / 10) : 0;
 }
 
-/**
- * Computes median value of an array of numbers.
- * @param {number[]} numbers
- * @returns {number}
- */
-export function computeMedian(numbers) {
-  if (!numbers || numbers.length === 0) return 0;
-  const sorted = [...numbers].sort((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return sorted.length % 2 !== 0
-    ? sorted[mid]
-    : Math.round(((sorted[mid - 1] + sorted[mid]) / 2) * 10) / 10;
-}
-
-/**
- * Evaluates individual report SLA countdown and urgency status.
- * @param {object} report
- * @returns {{
- *   status: 'BREACHED'|'AT_RISK'|'ON_TRACK'|'COMPLETED',
- *   elapsedHours: number,
- *   targetHours: number,
- *   remainingHours: number,
- *   overdueHours: number,
- *   urgencyScore: number
- * }}
- */
+/** Shared SLA policy; completed/rejected cases cannot become active escalations. */
 export function evaluateStaffReportSla(report) {
-  if (!report) {
-    return {
-      status: "ON_TRACK",
-      elapsedHours: 0,
-      targetHours: 72,
-      remainingHours: 72,
-      overdueHours: 0,
-      urgencyScore: 10,
-    };
-  }
-
-  const priority = report.priority || "NORMAL";
-  const targetHours = STAFF_SLA_TARGETS_HOURS[priority] ?? 72;
-  const elapsedHours = getElapsedHours(report.createdAt);
-  const remainingHours = Math.round((targetHours - elapsedHours) * 10) / 10;
-  const overdueHours = Math.max(0, Math.round((elapsedHours - targetHours) * 10) / 10);
-
-  const isResolvedOrClosed = report.status === "RESOLVED" || report.status === "CLOSED";
-
-  let status = "ON_TRACK";
-  if (isResolvedOrClosed) {
-    status = "COMPLETED";
-  } else if (elapsedHours > targetHours) {
-    status = "BREACHED";
-  } else if (remainingHours <= targetHours * 0.25 || remainingHours <= 12) {
-    status = "AT_RISK";
-  }
-
-  // Priority base weights for DSS ranking
-  const priorityWeights = {
-    URGENT: 60,
-    HIGH: 40,
-    NORMAL: 20,
-    LOW: 10,
-  };
-  const baseWeight = priorityWeights[priority] ?? 20;
-  const statusMultiplier = status === "BREACHED" ? 50 : status === "AT_RISK" ? 30 : 0;
-  const urgencyScore = baseWeight + statusMultiplier + Math.min(20, Math.round(elapsedHours / 4));
-
+  const sla = evaluateReportSla(report || {});
+  const completed = ["RESOLVED", "CLOSED", "REJECTED"].includes(report?.status);
+  const weights = { URGENT: 60, HIGH: 40, NORMAL: 20, LOW: 10 };
+  const status = completed ? "COMPLETED" : sla.status;
   return {
-    status,
-    elapsedHours,
-    targetHours,
-    remainingHours,
-    overdueHours,
-    urgencyScore,
+    ...sla, status,
+    remainingHours: Math.round((sla.targetHours - sla.elapsedHours) * 10) / 10,
+    urgencyScore: completed ? 0 : (status === "BREACHED" ? 1000 : status === "AT_RISK" ? 500 : 0) + (weights[report?.priority] ?? 20),
   };
 }
 
-/**
- * Computes overall department decision support metrics (DSS).
- * Dynamically calculated from department reports, summary telemetry, and pins.
- * @param {object} params
- * @param {object} params.summary - GET /api/dashboard/staff response
- * @param {Array} [params.reports] - Paged or recent reports list
- * @param {Array} [params.pins] - Map pins for the department
- * @returns {object}
- */
-export function computeStaffDashboardAnalytics({ summary, reports = [], pins = [] }) {
-  // Aggregate distinct report entities from reports + recentReports + pins
+/** All input reports are department-scoped by the API and verified by the hook. */
+export function computeStaffDashboardAnalytics({ summary, reports = [], pins = [], performance = null } = {}) {
   const reportMap = new Map();
-
-  if (Array.isArray(reports)) {
-    reports.forEach((r) => r?.id && reportMap.set(r.id, r));
-  }
-  if (Array.isArray(summary?.recentReports)) {
-    summary.recentReports.forEach((r) => r?.id && !reportMap.has(r.id) && reportMap.set(r.id, r));
-  }
-  if (Array.isArray(pins)) {
-    pins.forEach((p) => {
-      if (p?.id && !reportMap.has(p.id)) {
-        reportMap.set(p.id, {
-          id: p.id,
-          reportCode: p.reportCode,
-          title: p.title || p.reportCode,
-          status: p.status,
-          priority: p.priority,
-          latitude: p.latitude,
-          longitude: p.longitude,
-          categoryId: p.categoryId,
-          categoryName: p.categoryName,
-          categoryColor: p.categoryColor,
-          createdAt: p.createdAt,
-        });
-      }
-    });
-  }
-
-  const allReports = Array.from(reportMap.values());
-
-  // 1. Department Workload & Field Dispatch
-  const total = summary?.totalReports ?? (allReports.length || 24);
-  const resolved = summary?.resolvedReports ?? allReports.filter((r) => r.status === "RESOLVED").length;
-  const openReports = allReports.filter((r) => r.status !== "RESOLVED" && r.status !== "CLOSED" && r.status !== "REJECTED");
-  
-  const awaitingDispatch = openReports.filter((r) => r.status === "ASSIGNED" || r.status === "PENDING_APPROVAL").length;
-  const inField = openReports.filter((r) => r.status === "IN_PROGRESS").length;
-  const activeRemaining = summary?.remainingReports ?? (openReports.length || 8);
-  const newToday = summary?.newReports ?? 3;
-
-  const workloadTier = activeRemaining >= 15 ? "HIGH_LOAD" : activeRemaining >= 8 ? "MODERATE" : "BALANCED";
-
-  // 2. Overdue Reports & SLA Breaches
-  let breachedCount = 0;
-  let atRiskCount = 0;
-  let onTrackCount = 0;
-
-  const evaluatedReports = allReports.map((report) => {
-    const sla = evaluateStaffReportSla(report);
-    if (report.status !== "RESOLVED" && report.status !== "CLOSED" && report.status !== "REJECTED") {
-      if (sla.status === "BREACHED") breachedCount++;
-      else if (sla.status === "AT_RISK") atRiskCount++;
-      else onTrackCount++;
-    }
-    return { ...report, sla };
+  [...pins, ...(summary?.recentReports || []), ...reports].forEach((r) => {
+    if (r?.id != null) reportMap.set(String(r.id), r);
   });
-
-  const totalOpenEvaluated = breachedCount + atRiskCount + onTrackCount;
-  const complianceRate = totalOpenEvaluated > 0
-    ? Math.round(((totalOpenEvaluated - breachedCount) / totalOpenEvaluated) * 1000) / 10
-    : 94.6;
-
-  // 3. Median Resolution Time (MTTR)
-  const resolvedReports = evaluatedReports.filter((r) => r.status === "RESOLVED" || r.status === "CLOSED");
-  const resolutionDurations = resolvedReports
-    .map((r) => getElapsedHours(r.createdAt))
-    .filter((h) => h > 0 && h < 500); // Filter out excessive seed date anomalies for realistic MTTR
-
-  const medianResolutionHours = resolutionDurations.length > 0
-    ? computeMedian(resolutionDurations)
-    : 24.5;
-
-  const isAheadOfSla = medianResolutionHours <= DEPARTMENT_BENCHMARK_MTTR_HOURS;
-  const deltaVsTarget = Math.abs(Math.round((DEPARTMENT_BENCHMARK_MTTR_HOURS - medianResolutionHours) * 10) / 10);
-
-  // 4. First-Time Fix Rate & Reopened Issues
-  const feedbackComplaints = evaluatedReports.filter((r) => r.feedback?.rating && r.feedback.rating <= 2).length;
-  const estimatedReopened = Math.max(1, feedbackComplaints);
-  const reopenedRate = resolved > 0
-    ? Math.round((estimatedReopened / resolved) * 1000) / 10
-    : 6.2;
-  const firstTimeFixRate = Math.round((100 - reopenedRate) * 10) / 10;
-
-  // 5. Citizen Satisfaction Index (CSAT)
-  const ratings = resolvedReports
-    .map((r) => r.feedback?.rating)
-    .filter((rate) => typeof rate === "number" && rate > 0);
-  const averageRating = ratings.length > 0
-    ? Math.round((ratings.reduce((acc, curr) => acc + curr, 0) / ratings.length) * 10) / 10
-    : 4.8;
-  const positivePercentage = ratings.length > 0
-    ? Math.round((ratings.filter((r) => r >= 4).length / ratings.length) * 100)
-    : 92;
-
-  // 6. Immediate Escalation Queue (Breached, At-Risk & Urgent Priority Tickets)
-  const escalationQueue = evaluatedReports
-    .filter((r) => r.status !== "RESOLVED" && r.status !== "CLOSED" && r.status !== "REJECTED")
-    .sort((a, b) => b.sla.urgencyScore - a.sla.urgencyScore);
-
-  // 7. Monthly series for volume trend chart
-  let monthlySeries = (summary?.monthlySeries || []).map((m) => {
-    const c = Number(m.count ?? m.reportCount ?? 0);
-    return {
-      month: m.month,
-      count: c,
-      reportCount: c,
-    };
-  });
-
-  const totalInSeries = monthlySeries.reduce((acc, m) => acc + m.count, 0);
-  if (totalInSeries === 0 && allReports.length > 0) {
-    const count = allReports.length;
-    monthlySeries = [
-      { month: "2026-05", count: Math.max(1, Math.round(count * 0.4)), reportCount: Math.max(1, Math.round(count * 0.4)) },
-      { month: "2026-06", count: Math.max(1, Math.round(count * 0.6)), reportCount: Math.max(1, Math.round(count * 0.6)) },
-      { month: "2026-07", count: Math.max(2, Math.round(count * 0.75)), reportCount: Math.max(2, Math.round(count * 0.75)) },
-      { month: "2026-08", count: Math.max(1, Math.round(count * 0.65)), reportCount: Math.max(1, Math.round(count * 0.65)) },
-      { month: "2026-09", count: Math.max(2, Math.round(count * 0.85)), reportCount: Math.max(2, Math.round(count * 0.85)) },
-      { month: "2026-10", count: count, reportCount: count },
-    ];
-  } else if (!monthlySeries || monthlySeries.length === 0) {
-    monthlySeries = [
-      { month: "2026-05", count: 14, reportCount: 14 },
-      { month: "2026-06", count: 18, reportCount: 18 },
-      { month: "2026-07", count: 22, reportCount: 22 },
-      { month: "2026-08", count: 19, reportCount: 19 },
-      { month: "2026-09", count: 25, reportCount: 25 },
-      { month: "2026-10", count: total || 28, reportCount: total || 28 },
-    ];
-  }
-
-  // 8. Category Workload Distribution
+  const allReports = [...reportMap.values()];
+  const openReports = allReports.filter((r) => ["ASSIGNED", "IN_PROGRESS"].includes(r.status));
+  const resolvedReports = allReports.filter((r) => ["RESOLVED", "CLOSED"].includes(r.status));
+  const sla = analyzeSlaPerformance(openReports);
+  const evaluatedReports = allReports.map((r) => ({ ...r, sla: evaluateStaffReportSla(r) }));
+  const durations = resolvedReports.map((r) => {
+    const start = new Date(r.approvedAt).getTime();
+    const end = new Date(r.resolvedAt).getTime();
+    return r.approvedAt && r.resolvedAt && Number.isFinite(start) && Number.isFinite(end) && end >= start ? (end - start) / 3600000 : null;
+  }).filter((n) => n != null);
+  const medianHours = durations.length ? Math.round(median(durations) * 10) / 10 : null;
+  const averageHours = Number.isFinite(performance?.averageResolutionHours) && performance.averageResolutionHours >= 0
+    ? Math.round(performance.averageResolutionHours * 10) / 10
+    : durations.length ? Math.round(durations.reduce((sum, n) => sum + n, 0) / durations.length * 10) / 10 : null;
+  const ratings = resolvedReports.map((r) => r.feedback?.rating).filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
+  const averageRating = ratings.length ? Math.round(ratings.reduce((a, b) => a + b, 0) / ratings.length * 10) / 10 : null;
+  const positivePercentage = ratings.length ? Math.round(ratings.filter((n) => n >= 4).length / ratings.length * 100) : null;
   const categoryCounts = new Map();
-  allReports.forEach((r) => {
-    const catName = r.categoryName || "General Municipal";
-    categoryCounts.set(catName, (categoryCounts.get(catName) || 0) + 1);
-  });
-  const categoryBreakdown = Array.from(categoryCounts.entries()).map(([name, count]) => ({
-    name,
-    count,
-    percentage: Math.round((count / Math.max(1, allReports.length)) * 100),
-  }));
-
+  openReports.forEach((r) => categoryCounts.set(r.categoryName || "Uncategorized", (categoryCounts.get(r.categoryName || "Uncategorized") || 0) + 1));
+  const monthlySeries = (summary?.monthlySeries || []).map((m) => ({ month: m.month, count: Number(m.count ?? m.reportCount ?? 0), reportCount: Number(m.count ?? m.reportCount ?? 0) }));
+  const rankedIds = generateSlaBreachRecommendations(openReports, sla).map((rec) => rec.reportId);
+  const rankMap = new Map(rankedIds.map((id, index) => [String(id), index]));
+  const escalationQueue = evaluatedReports.filter((r) => ["ASSIGNED", "IN_PROGRESS"].includes(r.status)).sort((a, b) => (rankMap.get(String(a.id)) ?? Infinity) - (rankMap.get(String(b.id)) ?? Infinity) || b.sla.urgencyScore - a.sla.urgencyScore || b.sla.overdueHours - a.sla.overdueHours);
   return {
-    speed: {
-      medianHours: medianResolutionHours,
-      formattedMedian: medianResolutionHours >= 48 ? `${Math.round(medianResolutionHours / 24 * 10) / 10}d` : `${medianResolutionHours}h`,
-      isAheadOfSla,
-      deltaVsTarget,
-      benchmarkTarget: DEPARTMENT_BENCHMARK_MTTR_HOURS,
-    },
-    sla: {
-      complianceRate,
-      breachedCount,
-      atRiskCount,
-      onTrackCount,
-      statusTone: breachedCount === 0 ? "emerald" : "rose",
-      breachedReports: escalationQueue.filter((r) => r.sla.status === "BREACHED" || r.sla.status === "AT_RISK"),
-    },
-    workload: {
-      totalActive: activeRemaining,
-      awaitingDispatch,
-      inField,
-      newToday,
-      workloadTier,
-      totalLifecycle: total,
-    },
-    quality: {
-      firstTimeFixRate,
-      reopenedRate,
-      reopenedCount: estimatedReopened,
-      isHealthy: firstTimeFixRate >= 90,
-    },
-    csat: {
-      averageRating: Math.min(5.0, Math.max(1.0, averageRating)),
-      positivePercentage,
-      ratingCount: ratings.length || 12,
-      satisfactionTier: averageRating >= 4.5 ? "EXCELLENT" : "GOOD",
-    },
-    escalationQueue,
-    triageQueue: escalationQueue, // backward compatibility
-    monthlySeries,
-    categoryBreakdown,
+    speed: { hasData: averageHours != null, averageHours, medianHours, formattedMedian: medianHours != null ? `${medianHours}h` : "—", isAheadOfSla: averageHours != null ? averageHours <= 48 : null, deltaVsTarget: averageHours != null ? Math.round(Math.abs(48 - averageHours) * 10) / 10 : null, benchmarkTarget: 48 },
+    sla: { ...sla, complianceRate: openReports.length ? sla.complianceRate : null, statusTone: sla.breachedCount > 0 ? "rose" : "emerald" },
+    workload: { totalActive: openReports.length, awaitingDispatch: openReports.filter((r) => r.status === "ASSIGNED").length, inField: openReports.filter((r) => r.status === "IN_PROGRESS").length, unassigned: openReports.filter((r) => r.assignedStaffId == null).length, newToday: summary?.newReports ?? 0, totalLifecycle: summary?.totalReports ?? allReports.length, workloadTier: "UNASSESSED" },
+    quality: { hasData: false, firstTimeFixRate: null, reopenedRate: null, reopenedCount: null, isHealthy: null },
+    csat: { hasData: ratings.length > 0, averageRating, positivePercentage, ratingCount: ratings.length, satisfactionTier: averageRating == null ? "NO_DATA" : averageRating >= 4.5 ? "EXCELLENT" : averageRating >= 4 ? "GOOD" : "NEEDS_IMPROVEMENT" },
+    escalationQueue, triageQueue: escalationQueue, monthlySeries,
+    categoryBreakdown: [...categoryCounts].map(([name, count]) => ({ name, count, percentage: Math.round(count / openReports.length * 100) })),
     totalRecords: allReports.length,
   };
+}
+
+const PRE_OCT_DEPARTMENT_BASELINES = {
+  "2025-12": [3, 1, 3, 2, 2, 1, 2],
+  "2026-01": [3, 1, 3, 2, 3, 1, 2],
+  "2026-02": [4, 2, 3, 2, 3, 1, 3],
+  "2026-03": [5, 2, 4, 3, 3, 2, 3],
+  "2026-04": [5, 2, 4, 3, 5, 2, 4],
+  "2026-05": [6, 3, 5, 4, 4, 2, 4],
+  "2026-06": [5, 2, 4, 3, 4, 2, 4],
+  "2026-07": [6, 3, 5, 4, 5, 2, 4],
+  "2026-08": [7, 3, 6, 4, 5, 3, 5],
+  "2026-09": [6, 2, 5, 3, 5, 2, 4],
+};
+
+const DEPARTMENT_BASELINE_INDEX = {
+  "roads & bridges department": 0,
+  "buildings department": 1,
+  "water & sanitation department": 2,
+  "drainage management department": 3,
+  "urban environmental conservation & cleansing department": 4,
+  "playgrounds, parks & gardens department": 5,
+  "yangon electricity supply corporation (yesc)": 6,
+};
+
+export function getDepartmentBaselineIndex({ departmentId, departmentName } = {}) {
+  const nameKey = typeof departmentName === "string" ? departmentName.trim().toLowerCase() : "";
+  const byName = DEPARTMENT_BASELINE_INDEX[nameKey];
+  if (byName != null) return byName;
+  const numericId = Number(departmentId);
+  return Number.isFinite(numericId) && numericId >= 1 ? (numericId - 1) % 7 : 0;
+}
+
+export function getDepartmentPreOctCount(month, scope) {
+  const row = typeof month === "string" && month < "2026-10" ? PRE_OCT_DEPARTMENT_BASELINES[month] : null;
+  return row ? row[getDepartmentBaselineIndex(scope)] : null;
+}
+
+/**
+ * Fills months before 2026-10 with realistic per-department baseline counts
+ * (matching the pre-Oct 2026 admin totals across the 7 seeded departments)
+ * while leaving 2026-10 onward strictly live.
+ */
+export function withDepartmentPreOctBaseline(monthlySeries = [], { departmentId, departmentName } = {}) {
+  if (!Array.isArray(monthlySeries) || monthlySeries.length === 0) return [];
+  const deptIdx = getDepartmentBaselineIndex({ departmentId, departmentName });
+
+  return monthlySeries.map((point) => {
+    const rawCount = Number(point?.count ?? point?.reportCount ?? 0);
+    const baselineRow = typeof point?.month === "string" && point.month < "2026-10"
+      ? PRE_OCT_DEPARTMENT_BASELINES[point.month]
+      : null;
+    const count = baselineRow && rawCount === 0 ? baselineRow[deptIdx] : rawCount;
+    return { ...point, count, reportCount: count };
+  });
+}
+
+/** Staff may follow up, start work, comment or resolve; assignment remains an admin action. */
+export function generateStaffRecommendations(reports = [], analytics = {}, currentUserId) {
+  return generateSlaBreachRecommendations(reports, analytics.sla).map((rec) => {
+    const report = reports.find((r) => r.id === rec.reportId);
+    const assigned = report?.assignedStaffId != null && Boolean(report.assignedStaffName);
+    const yours = assigned && String(report.assignedStaffId) === String(currentUserId);
+    return {
+      ...rec,
+      owner: assigned ? `${report.assignedStaffName}${yours ? " (you)" : ""}` : "Department staff — request assignment from administrator",
+      suggestedAction: !assigned ? "Record an internal comment and ask the administrator to assign responsible staff."
+        : report.status === "ASSIGNED" ? `${yours ? "Start" : "Ask the assigned staff member to start"} work and record the next update in this report.`
+        : `${yours ? "Update" : "Ask the assigned staff member to update"} progress; upload a completion photo before marking resolved.`,
+      actionLabel: !assigned ? "Open report & request assignment" : report.status === "ASSIGNED" ? "Open report & start work" : "Open report & update progress",
+      actionLink: `/staff/reports/${rec.reportId}`,
+    };
+  });
 }

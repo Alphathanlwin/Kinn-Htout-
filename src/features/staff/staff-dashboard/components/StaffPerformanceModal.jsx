@@ -12,7 +12,9 @@ import {
 } from "lucide-react";
 import SimpleBarChart from "@/components/common/SimpleBarChart";
 import { useLanguage } from "@/app/providers/LanguageProvider";
+import { useAuth } from "@/app/providers/AuthProvider";
 import { cn } from "@/lib/utils";
+import { withDepartmentPreOctBaseline } from "../lib/staffAnalytics";
 
 /**
  * Solid opaque modal displaying comprehensive department operational telemetry:
@@ -21,6 +23,7 @@ import { cn } from "@/lib/utils";
  */
 export default function StaffPerformanceModal({ isOpen, onClose, analytics, departmentName }) {
   const { t } = useLanguage();
+  const { user } = useAuth();
 
   if (!isOpen) return null;
 
@@ -29,7 +32,10 @@ export default function StaffPerformanceModal({ isOpen, onClose, analytics, depa
   const speed = analytics?.speed || {};
   const quality = analytics?.quality || {};
   const csat = analytics?.csat || {};
-  const monthlySeries = analytics?.monthlySeries || [];
+  const monthlySeries = withDepartmentPreOctBaseline(analytics?.monthlySeries || [], {
+    departmentId: user?.departmentId,
+    departmentName,
+  });
   const categoryBreakdown = analytics?.categoryBreakdown || [];
 
   const cards = [

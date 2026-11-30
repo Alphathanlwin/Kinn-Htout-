@@ -14,11 +14,11 @@ export default function StaffEscalationPanel({ reports = [] }) {
   const { t } = useLanguage();
 
   const escalatedReports = reports.filter(
-    (r) => r.sla?.status === "BREACHED" || r.sla?.status === "AT_RISK" || r.priority === "URGENT"
+    (r) => r.sla?.status === "BREACHED" || r.sla?.status === "AT_RISK"
   );
 
   return (
-    <div className="flex flex-col rounded-xl border border-console-border/70 bg-surface p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+    <div className="flex flex-col rounded-xl border border-slate-400 bg-surface p-5 dark:border-slate-600">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 border-b border-console-border/50 pb-4">
         <div className="flex items-center gap-2.5">
@@ -115,7 +115,7 @@ export default function StaffEscalationPanel({ reports = [] }) {
                     to={`/staff/reports/${report.id}`}
                     className="inline-flex items-center gap-1 rounded-lg border border-console-border bg-surface px-2.5 py-1 text-xs font-semibold text-ink shadow-xs transition-colors hover:bg-surface-muted hover:text-brand active:scale-95"
                   >
-                    <span>{t("Dispatch")}</span>
+                    <span>{t("Open report")}</span>
                     <ArrowRight className="size-3" />
                   </Link>
                 </div>
@@ -124,6 +124,7 @@ export default function StaffEscalationPanel({ reports = [] }) {
           })
         )}
       </div>
+      {escalatedReports.length > 5 && <Link to="/staff?dss=open" className="mt-3 border-t border-console-border pt-3 text-xs font-semibold text-brand">{t("Open priority queue")} ({escalatedReports.length})</Link>}
     </div>
   );
 }

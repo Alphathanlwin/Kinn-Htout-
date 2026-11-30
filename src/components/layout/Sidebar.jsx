@@ -1,4 +1,5 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { NavLink, useNavigate, useLocation } from "react-router-dom";
+import { Sparkles, ArrowRight } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useLanguage } from "@/app/providers/LanguageProvider";
 
@@ -18,6 +19,14 @@ export default function Sidebar({
 }) {
   const { t } = useLanguage();
   const navigate = useNavigate();
+  const location = useLocation();
+
+  const handleDssClick = () => {
+    const isAdmin = location.pathname.startsWith("/admin");
+    const targetUrl = isAdmin ? "/admin?dss=open" : "/staff?dss=open";
+    navigate(targetUrl);
+    window.dispatchEvent(new CustomEvent("kinnhtout:open-dss"));
+  };
 
   return (
     <aside
@@ -123,6 +132,55 @@ export default function Sidebar({
           </div>
         ))}
       </nav>
+
+      {/* Quick Stats & DSS Recommendation Alert Color Card (Bottom of Sidebar) */}
+      <div className={cn("shrink-0 pb-2.5 pt-1", isOpen ? "px-3" : "px-2")}>
+        {isOpen ? (
+          <button
+            type="button"
+            onClick={handleDssClick}
+            className="group relative flex w-full flex-col gap-1.5 overflow-hidden rounded-xl border border-blue-400 bg-blue-50 p-3 text-left transition-colors duration-150 hover:border-blue-500 hover:bg-blue-100 dark:border-blue-600 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 active:scale-[0.98]"
+          >
+            {/* Top row: badge + sparkle icon + alert indicator */}
+            <div className="flex items-center justify-between">
+              <span className="inline-flex items-center gap-1 rounded-full bg-brand/15 px-2 py-0.5 text-[10px] font-bold tracking-wider uppercase text-brand">
+                <Sparkles className="size-2.5 shrink-0" />
+                <span>{t("DSS & Quick Stats")}</span>
+              </span>
+              <span className="relative flex size-2">
+                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-rose-400 opacity-75" />
+                <span className="relative inline-flex size-2 rounded-full bg-rose-500" />
+              </span>
+            </div>
+
+            {/* Title / Description */}
+            <div className="mt-0.5">
+              <span className="text-xs font-bold text-ink group-hover:text-brand transition-colors block">
+                {t("Operational Alert")}
+              </span>
+              <span className="text-[11px] text-ink-muted leading-tight block">
+                {t("Tap to view decision support & live municipal stats")}
+              </span>
+            </div>
+
+            {/* Subtle bottom action indicator */}
+            <div className="flex items-center gap-1 text-[11px] font-semibold text-brand mt-0.5 group-hover:translate-x-0.5 transition-transform">
+              <span>{t("Inspect Data")}</span>
+              <ArrowRight className="size-3" />
+            </div>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleDssClick}
+            title={t("DSS & Recommendation Alert - Tap to view data")}
+            className="group relative flex size-11 mx-auto items-center justify-center rounded-xl border border-blue-400 bg-blue-50 text-brand transition-colors duration-150 hover:border-blue-500 hover:bg-blue-100 dark:border-blue-600 dark:bg-blue-950/50 dark:hover:bg-blue-900/50 active:scale-95"
+          >
+            <Sparkles className="size-5" />
+            <span className="absolute top-1 right-1 size-2 rounded-full bg-rose-500" />
+          </button>
+        )}
+      </div>
 
       {/* User Profile Footer */}
       {user && (

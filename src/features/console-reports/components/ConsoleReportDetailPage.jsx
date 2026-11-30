@@ -55,6 +55,7 @@ export default function ConsoleReportDetailPage() {
     overrideAi,
     addComment,
     uploadResolutionPhotos,
+    reload,
   } = useConsoleReportDetail(id);
 
   const [activeTab, setActiveTab] = useState("overview");
@@ -62,6 +63,7 @@ export default function ConsoleReportDetailPage() {
   const [isAssignDialogOpen, setIsAssignDialogOpen] = useState(false);
   const [isAiOverrideDialogOpen, setIsAiOverrideDialogOpen] = useState(false);
   const [isDenyDialogOpen, setIsDenyDialogOpen] = useState(false);
+  const [isTriaging, setIsTriaging] = useState(false);
   const [isApproving, setIsApproving] = useState(false);
   const [departments, setDepartments] = useState([]);
   const [isExporting, setIsExporting] = useState(false);
@@ -79,9 +81,30 @@ export default function ConsoleReportDetailPage() {
     setPriorityDraft(null);
   }, [report?.priority]);
 
+  async function handleRecheckTriage() {
+    setIsTriaging(true);
+    try {
+      const updated = await consoleReportsApi.recheckTriage(id);
+      await reload();
+      if (updated.aiTriageDecision === "AUTO_ROUTED") {
+        toast.success(t("Original evidence rechecked — report routed to its department."));
+      } else {
+        toast.info(t("Triage completed — the evidence still requires administrator review."));
+      }
+    } catch (err) {
+      toast.error(err?.response?.data?.message ?? t("Unable to recheck triage"));
+    } finally {
+      setIsTriaging(false);
+    }
+  }
+
   async function handleApprove() {
     setIsApproving(true);
     try {
+      if (priorityDraft && priorityDraft !== report.priority) {
+        await setPriority(priorityDraft);
+        setPriorityDraft(null);
+      }
       await approve();
       toast.success(t("Report {code} approved — routed to its department.", { code: report.reportCode }));
     } catch (err) {
@@ -225,6 +248,11 @@ export default function ConsoleReportDetailPage() {
               <Check className="size-4" /> {isSavingPriority ? t("Saving…") : t("Confirm")}
             </Button>
           )}
+          {isAdmin && isPendingApproval && (
+            <Button variant="outline" disabled={isTriaging || isApproving} onClick={handleRecheckTriage}>
+              {t(isTriaging ? "Checking original evidence…" : "Recheck triage")}
+            </Button>
+          )}
           {isAdmin && (
             <Button variant="outline" onClick={openAssignDialog}>
               {t("Assign department")}
@@ -257,7 +285,7 @@ export default function ConsoleReportDetailPage() {
               >
                 <X className="size-4" /> {t("Reject")}
               </Button>
-              <Button className="gap-2" disabled={isApproving} onClick={handleApprove}>
+              <Button className="gap-2" disabled={isApproving || isTriaging} onClick={handleApprove}>
                 <Check className="size-4" /> {isApproving ? t("Approving…") : t("Approve")}
               </Button>
             </>

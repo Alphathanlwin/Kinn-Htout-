@@ -25,7 +25,9 @@ let mapPinsCache = {
 };
 const MAP_CACHE_TTL_MS = 60_000;
 
-export function useReportMap({ publicPins = false } = {}) {
+export const ARCHIVED_REPORT_STATUSES = new Set(["RESOLVED", "CLOSED", "REJECTED"]);
+
+export function useReportMap({ publicPins = false, defaultStatus = "ACTIVE" } = {}) {
   const cachedPins = publicPins ? mapPinsCache.publicPins : mapPinsCache.internalPins;
   const [pins, setPins] = useState(() => cachedPins ?? []);
   const [isLoading, setIsLoading] = useState(() => !cachedPins);
@@ -33,7 +35,7 @@ export function useReportMap({ publicPins = false } = {}) {
   const [categories, setCategories] = useState(() => mapPinsCache.categories ?? []);
 
   const [categoryId, setCategoryId] = useState("ALL");
-  const [status, setStatus] = useState("ALL");
+  const [status, setStatus] = useState(defaultStatus);
   const [priority, setPriority] = useState("ALL");
   const [selectedPinId, setSelectedPinId] = useState(null);
 
@@ -89,36 +91,42 @@ export function useReportMap({ publicPins = false } = {}) {
     };
   }, [publicPins, cachedPins]);
 
+  // ReportMapDTO doesn't carry the category's icon/colour, so join it in from
+  // the already-fetched /api/categories list — the map pins can then show a
+  // per-category glyph, not just a colour.
+  const enrichedPins = useMemo(() => {
+    const catById = new Map(categories.map((c) => [String(c.id), c]));
+    const catByName = new Map(categories.map((c) => [c.name, c]));
+    return pins.map((p) => {
+      const cat = catById.get(String(p.categoryId)) ?? catByName.get(p.categoryName);
+      return {
+        ...p,
+        categoryIcon: p.categoryIcon ?? cat?.icon ?? null,
+        categoryColor: p.categoryColor ?? cat?.colorHex ?? null,
+      };
+    });
+  }, [pins, categories]);
+
   const filteredPins = useMemo(() => {
     // Match on categoryId when the pin carries it; fall back to the category
     // name (older backend builds of ReportMapDTO didn't include the id).
     const selectedName =
       categoryId === "ALL" ? null : categories.find((c) => String(c.id) === String(categoryId))?.name;
-    const catById = new Map(categories.map((c) => [String(c.id), c]));
-    const catByName = new Map(categories.map((c) => [c.name, c]));
-    return pins
-      .filter((p) => {
-        if (categoryId !== "ALL") {
-          const byId = p.categoryId != null && String(p.categoryId) === String(categoryId);
-          const byName = selectedName != null && p.categoryName === selectedName;
-          if (!byId && !byName) return false;
-        }
-        if (status !== "ALL" && p.status !== status) return false;
-        if (priority !== "ALL" && p.priority !== priority) return false;
-        return true;
-      })
-      // ReportMapDTO doesn't carry the category's icon/colour, so join it in from
-      // the already-fetched /api/categories list — the map pins can then show a
-      // per-category glyph, not just a colour.
-      .map((p) => {
-        const cat = catById.get(String(p.categoryId)) ?? catByName.get(p.categoryName);
-        return {
-          ...p,
-          categoryIcon: p.categoryIcon ?? cat?.icon ?? null,
-          categoryColor: p.categoryColor ?? cat?.colorHex ?? null,
-        };
-      });
-  }, [pins, categoryId, status, priority, categories]);
+    return enrichedPins.filter((p) => {
+      if (categoryId !== "ALL") {
+        const byId = p.categoryId != null && String(p.categoryId) === String(categoryId);
+        const byName = selectedName != null && p.categoryName === selectedName;
+        if (!byId && !byName) return false;
+      }
+      if (status === "ACTIVE") {
+        if (ARCHIVED_REPORT_STATUSES.has(p.status)) return false;
+      } else if (status !== "ALL" && p.status !== status) {
+        return false;
+      }
+      if (priority !== "ALL" && p.priority !== priority) return false;
+      return true;
+    });
+  }, [enrichedPins, categoryId, status, priority, categories]);
 
   const selectedPin = useMemo(
     () => filteredPins.find((p) => p.id === selectedPinId) ?? null,
@@ -127,6 +135,7 @@ export function useReportMap({ publicPins = false } = {}) {
 
   return {
     pins: filteredPins,
+    allPins: enrichedPins,
     isLoading,
     error,
     categories,
@@ -139,5 +148,15 @@ export function useReportMap({ publicPins = false } = {}) {
     selectedPin,
     selectedPinId,
     selectPin: setSelectedPinId,
+  };
+}
+
+export function clearReportMapCache() {
+  mapPinsCache = {
+    publicPins: null,
+    publicPinsTime: 0,
+    internalPins: null,
+    internalPinsTime: 0,
+    categories: null,
   };
 }

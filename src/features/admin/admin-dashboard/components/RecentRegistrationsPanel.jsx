@@ -12,7 +12,13 @@ export default function RecentRegistrationsPanel({ registrations }) {
   );
 
   return (
-    <div className="flex-1 rounded-xl border border-console-border/70 bg-surface p-5 shadow-[0_1px_2px_rgba(0,0,0,0.02)]">
+    <div className="flex-1 rounded-xl border border-slate-400 bg-surface p-5 dark:border-slate-600">
+      {pending.length > 0 && (
+        <div className="mb-3 inline-flex items-center gap-2 rounded-md bg-amber-100 px-2.5 py-1 text-xs font-semibold text-amber-900 dark:bg-amber-950/60 dark:text-amber-300">
+          <span className="size-1.5 rounded-full bg-amber-600 dark:bg-amber-400" aria-hidden="true" />
+          Awaiting your review
+        </div>
+      )}
       <div className="flex items-center justify-between">
         <h2 className="font-display text-sm font-semibold tracking-tight text-ink">Recent registrations</h2>
         <Link to="/admin/approvals" className="text-xs font-medium text-brand hover:underline">

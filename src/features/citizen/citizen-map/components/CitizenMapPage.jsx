@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Heart, LoaderCircle, LocateFixed } from "lucide-react";
 import { toast } from "sonner";
@@ -16,10 +16,12 @@ const formatDate = (iso) =>
   iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : "—";
 
 const STATUS_FILTERS = [
-  { value: "ALL", label: "All" },
+  { value: "ACTIVE", label: "Active" },
   { value: "ASSIGNED", label: "Assigned" },
   { value: "IN_PROGRESS", label: "In Progress" },
   { value: "RESOLVED", label: "Resolved" },
+  { value: "CLOSED", label: "Closed" },
+  { value: "ALL", label: "All" },
 ];
 
 export default function CitizenMapPage() {
@@ -27,6 +29,7 @@ export default function CitizenMapPage() {
   const [searchParams] = useSearchParams();
   const {
     pins,
+    allPins,
     isLoading,
     error,
     categories,
@@ -46,6 +49,7 @@ export default function CitizenMapPage() {
   // Bumped on every status-filter tap so ReportMap zooms out to reframe
   // whichever pins the new filter leaves, instead of keeping the old viewport.
   const [statusFitSignal, setStatusFitSignal] = useState(0);
+  const handledFocusRef = useRef(null);
 
   async function handleSupport(pin) {
     const result = await toggleSupport(pin.id);
@@ -73,9 +77,17 @@ export default function CitizenMapPage() {
   // Deep link from "What's happening in Yangon" — /map?focus=<reportId>.
   useEffect(() => {
     const focus = searchParams.get("focus");
-    if (focus) selectPin(Number(focus));
+    if (!focus) return;
+    const focusId = Number(focus);
+    selectPin(focusId);
+    if (handledFocusRef.current === focus || allPins.length === 0) return;
+    handledFocusRef.current = focus;
+    const target = allPins.find((p) => p.id === focusId);
+    if (target && ["RESOLVED", "CLOSED", "REJECTED"].includes(target.status) && status === "ACTIVE") {
+      setStatus(STATUS_FILTERS.some((f) => f.value === target.status) ? target.status : "ALL");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [searchParams, allPins]);
 
   // A fresh object each fix so ReportMapImpl re-centres even on repeat taps.
   useEffect(() => {

@@ -13,9 +13,16 @@
  * localhost/127.0.0.1 under some OTHER port is instead treated as stale —
  * see LOCAL_ORIGIN_RE below — and rewritten to the current API origin.
  */
-const API_ORIGIN = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8081/api")
+const BASE_ORIGIN = (import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8081/api")
   .replace(/\/api\/?$/, "")
   .replace(/\/+$/, "");
+
+const getApiOrigin = () => {
+  if (typeof window !== "undefined" && window.location.hostname === "127.0.0.1") {
+    return BASE_ORIGIN.replace("://localhost:", "://127.0.0.1:");
+  }
+  return BASE_ORIGIN;
+};
 
 // Matches an explicit http(s) localhost/127.0.0.1 origin (any port), e.g.
 // "http://localhost:8080" — but not a lookalike external host like
@@ -32,11 +39,12 @@ const LOCAL_ORIGIN_RE = /^https?:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?(?=\/|$)
 
 export function assetUrl(url) {
   if (!url) return url;
+  const origin = getApiOrigin();
   if (LOCAL_ORIGIN_RE.test(url)) {
-    return url.replace(LOCAL_ORIGIN_RE, API_ORIGIN);
+    return url.replace(LOCAL_ORIGIN_RE, origin);
   }
   if (/^(https?:)?\/\//i.test(url) || url.startsWith("data:") || url.startsWith("blob:")) {
     return url;
   }
-  return `${API_ORIGIN}/${url.replace(/^\/+/, "")}`;
+  return `${origin}/${url.replace(/^\/+/, "")}`;
 }

@@ -1,11 +1,11 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useState, useEffect } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { useDepartmentName } from "@/hooks/useDepartmentName";
 import { useLanguage } from "@/app/providers/LanguageProvider";
 import { useStaffDashboard } from "../hooks/useStaffDashboard";
-import DemoNoticeBanner from "@/features/admin/admin-dashboard/components/DemoNoticeBanner";
 import StaffKpiGrid from "./StaffKpiGrid";
+import DecisionSupportPanel from "@/features/admin/admin-dashboard/components/AdminDecisionSupportPanel";
 import StaffTrendsCard from "./StaffTrendsCard";
 import StaffWorkloadPanel from "./StaffWorkloadPanel";
 import StaffEscalationPanel from "./StaffEscalationPanel";
@@ -23,6 +23,8 @@ import {
   BarChart3,
   Clock,
   FileText,
+  Sparkles,
+  X,
 } from "lucide-react";
 
 /**
@@ -38,8 +40,32 @@ export default function StaffDashboardPage() {
   const { t } = useLanguage();
   const { user } = useAuth();
   const departmentName = useDepartmentName(user?.departmentId);
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activeSection, setActiveSection] = useState("ALL"); // 'ALL' | 'KPIS' | 'ESCALATIONS' | 'TRENDS' | 'REPORTS'
-  const { summary, analytics, isLoading, error } = useStaffDashboard();
+  const [isDssOpen, setIsDssOpen] = useState(false);
+  const { summary, analytics, recommendations, dismissRecommendation, isLoading, isRefreshing, refreshedAt, refetch, error } = useStaffDashboard();
+
+  useEffect(() => {
+    if (searchParams.get("dss") === "open") {
+      setIsDssOpen(true);
+    }
+    const handleOpen = () => setIsDssOpen(true);
+    window.addEventListener("kinnhtout:open-dss", handleOpen);
+    return () => window.removeEventListener("kinnhtout:open-dss", handleOpen);
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (isDssOpen) refetch();
+  }, [isDssOpen, refetch]);
+
+  const closeDss = () => {
+    setIsDssOpen(false);
+    if (searchParams.get("dss") === "open") {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("dss");
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
 
   const escalationCount =
     (analytics?.sla?.breachedCount ?? 0) + (analytics?.sla?.atRiskCount ?? 0);
@@ -129,14 +155,6 @@ export default function StaffDashboardPage() {
         </div>
       </div>
 
-      {/* Simulated Dataset Transparency Notice */}
-      <DemoNoticeBanner
-        meta={{
-          totalReports: analytics?.totalRecords ?? summary?.totalReports ?? 28,
-          activeDepartments: 1,
-        }}
-      />
-
       {error ? (
         <div className="rounded-xl border border-console-border/70 bg-surface p-6 text-sm text-destructive">
           {error}
@@ -146,11 +164,21 @@ export default function StaffDashboardPage() {
           {/* GROUP 1: Operational Velocity & Telemetry KPIs */}
           {(activeSection === "ALL" || activeSection === "KPIS") && (
             <section className="flex flex-col gap-4">
-              <div className="flex items-center gap-2 px-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                  {t("1. Operational Velocity & Telemetry KPIs")}
-                </span>
-                <span className="h-px flex-1 bg-console-border/70" />
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    {t("1. Operational Velocity & Telemetry KPIs")}
+                  </span>
+                  <span className="h-px flex-1 bg-console-border/70 mr-3" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsDssOpen(true)}
+                  className="flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand hover:bg-brand/20 transition-all active:scale-95 shrink-0"
+                >
+                  <Sparkles className="size-3.5" />
+                  <span>{t("DSS & Operational Alert")}</span>
+                </button>
               </div>
 
               {/* Actionable Decision-Support KPI Grid */}
@@ -192,7 +220,11 @@ export default function StaffDashboardPage() {
 
               {/* Operational Analytics: Trends & Workload Balance */}
               <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-                <StaffTrendsCard monthlySeries={analytics?.monthlySeries} />
+                <StaffTrendsCard
+                  monthlySeries={analytics?.monthlySeries}
+                  departmentId={user?.departmentId}
+                  departmentName={departmentName}
+                />
                 <StaffWorkloadPanel
                   categoryBreakdown={analytics?.categoryBreakdown}
                   totalActive={analytics?.workload?.totalActive}
@@ -224,6 +256,51 @@ export default function StaffDashboardPage() {
             </section>
           )}
         </>
+      )}
+
+      {/* Slide-over Quick Stats & Operational Alerts Drawer */}
+      {isDssOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[600] flex justify-end bg-black/40 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={closeDss}
+        >
+          <div
+            className="relative flex h-full w-full max-w-2xl flex-col bg-surface shadow-2xl animate-in slide-in-from-right duration-200 border-l border-console-border overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between border-b border-console-border px-5 py-4 bg-surface-muted/30">
+              <div className="flex items-center gap-2.5">
+                <div className="flex size-8 items-center justify-center rounded-xl bg-brand/15 text-brand shadow-inner">
+                  <Sparkles className="size-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-sm font-bold tracking-tight text-ink">
+                    {t("DSS & Operational Alert")}
+                  </h2>
+                  <p className="text-xs text-ink-muted">
+                    {t("Department telemetry, SLA compliance, and escalation alerts")}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeDss}
+                aria-label={t("Close Drawer")}
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink transition-colors active:scale-95"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-5">
+              <DecisionSupportPanel recommendations={recommendations} onDismiss={dismissRecommendation} isLoading={isLoading} error={error} refreshedAt={refreshedAt} onRefresh={refetch} isRefreshing={isRefreshing} />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

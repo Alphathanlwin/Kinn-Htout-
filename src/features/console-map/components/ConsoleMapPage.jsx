@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useAuth } from "@/app/providers/AuthProvider";
 import { ROLES } from "@/lib/rbac";
@@ -11,6 +11,7 @@ import PinDetailPanel from "./PinDetailPanel";
 import { useLanguage } from "@/app/providers/LanguageProvider";
 
 const STATUS_FILTERS = [
+  { value: "ACTIVE", label: "Active only" },
   { value: "ALL", label: "All statuses" },
   { value: "PENDING_APPROVAL", label: "Pending approval" },
   { value: "ASSIGNED", label: "Assigned" },
@@ -26,9 +27,11 @@ export default function ConsoleMapPage() {
   const { role } = useAuth();
   const basePath = role === ROLES.ADMIN ? "/admin/reports" : "/staff/reports";
   const [searchParams] = useSearchParams();
+  const handledFocusRef = useRef(null);
 
   const {
     pins,
+    allPins,
     error,
     categories,
     categoryId,
@@ -45,9 +48,17 @@ export default function ConsoleMapPage() {
   // Deep link from a report detail's "View Full Map" — /admin|staff/map?focus=<reportId>.
   useEffect(() => {
     const focus = searchParams.get("focus");
-    if (focus) selectPin(Number(focus));
+    if (!focus) return;
+    const focusId = Number(focus);
+    selectPin(focusId);
+    if (handledFocusRef.current === focus || allPins.length === 0) return;
+    handledFocusRef.current = focus;
+    const target = allPins.find((p) => p.id === focusId);
+    if (target && ["RESOLVED", "CLOSED", "REJECTED"].includes(target.status) && status === "ACTIVE") {
+      setStatus(STATUS_FILTERS.some((f) => f.value === target.status) ? target.status : "ALL");
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchParams]);
+  }, [searchParams, allPins]);
 
   return (
     <div className="relative h-[calc(100vh-3.5rem)] w-full overflow-hidden [&_.leaflet-top.leaflet-right]:!top-4 [&_.leaflet-top.leaflet-right]:!right-4 sm:[&_.leaflet-top.leaflet-right]:!top-5 sm:[&_.leaflet-top.leaflet-right]:!right-5 [&_.leaflet-top.leaflet-right_.leaflet-control]:!m-0">

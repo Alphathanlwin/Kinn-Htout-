@@ -91,13 +91,7 @@ export default function ConsoleNotificationsPage() {
                       </p>
                       {(n.reportId || n.reportCode) && (
                         <ReviewTypeBadge
-                          isAi={Boolean(
-                            n.title?.toLowerCase().includes("ai") ||
-                            n.message?.toLowerCase().includes("ai") ||
-                            n.message?.toLowerCase().includes("auto-route") ||
-                            n.message?.toLowerCase().includes("auto-approved") ||
-                            n.type?.includes("AI")
-                          )}
+                          report={n}
                           size="sm"
                         />
                       )}

@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useState, useEffect } from "react";
+import { useSearchParams } from "react-router-dom";
 import ActivityOverviewCard from "./ActivityOverviewCard";
 import { useLanguage } from "@/app/providers/LanguageProvider";
 import { useAdminDashboard } from "../hooks/useAdminDashboard";
@@ -15,7 +16,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Sparkles, BarChart3, Clock, CheckSquare, Layers } from "lucide-react";
+import { Sparkles, BarChart3, Clock, CheckSquare, Layers, X } from "lucide-react";
 
 /**
  * Executive Municipal Decision-Support Dashboard (/admin).
@@ -27,9 +28,33 @@ import { Sparkles, BarChart3, Clock, CheckSquare, Layers } from "lucide-react";
  */
 export default function AdminDashboardPage() {
   const { t } = useLanguage();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [activeSection, setActiveSection] = useState("ALL"); // 'ALL' | 'DECISIONS' | 'APPROVALS' | 'ESCALATIONS' | 'OPERATIONS'
-  const { summary, categoryVolume, analytics, recommendations, dismissRecommendation, isLoading, error } =
+  const [isDssOpen, setIsDssOpen] = useState(false);
+  const { summary, categoryVolume, analytics, recommendations, reports, dismissRecommendation, isLoading, isRefreshing, refreshedAt, refresh, error } =
     useAdminDashboard();
+
+  useEffect(() => {
+    if (searchParams.get("dss") === "open") {
+      setIsDssOpen(true);
+    }
+    const handleOpen = () => setIsDssOpen(true);
+    window.addEventListener("kinnhtout:open-dss", handleOpen);
+    return () => window.removeEventListener("kinnhtout:open-dss", handleOpen);
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (isDssOpen) refresh();
+  }, [isDssOpen, refresh]);
+
+  const closeDss = () => {
+    setIsDssOpen(false);
+    if (searchParams.get("dss") === "open") {
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete("dss");
+      setSearchParams(nextParams, { replace: true });
+    }
+  };
 
   const pendingApprovalsCount =
     (summary?.pendingReportCount || 0) + (summary?.pendingAccountCount || 0);
@@ -128,20 +153,24 @@ export default function AdminDashboardPage() {
           {/* GROUP 1: Executive Decision Support & City-Wide Velocity */}
           {(activeSection === "ALL" || activeSection === "DECISIONS") && (
             <section className="flex flex-col gap-4">
-              <div className="flex items-center gap-2 px-1">
-                <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
-                  {t("1. Executive Decision Support & Velocity")}
-                </span>
-                <span className="h-px flex-1 bg-console-border/70" />
+              <div className="flex items-center justify-between px-1">
+                <div className="flex items-center gap-2 flex-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-ink-muted">
+                    {t("1. Executive Decision Support & Velocity")}
+                  </span>
+                  <span className="h-px flex-1 bg-console-border/70 mr-3" />
+                </div>
+                {recommendations?.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsDssOpen(true)}
+                    className="flex items-center gap-1.5 rounded-lg border border-brand/30 bg-brand/10 px-2.5 py-1 text-xs font-semibold text-brand hover:bg-brand/20 transition-all active:scale-95 shrink-0"
+                  >
+                    <Sparkles className="size-3.5" />
+                    <span>{t("DSS Recommendations ({count})", { count: recommendations.length })}</span>
+                  </button>
+                )}
               </div>
-
-              {/* Explainable Decision Support System (DSS) Recommendations */}
-              <AdminDecisionSupportPanel
-                recommendations={recommendations}
-                onDismiss={dismissRecommendation}
-                isLoading={isLoading}
-                isDemoData={analytics?.isDemoData ?? true}
-              />
 
               {/* Actionable Executive KPIs Grid */}
               <ActionableKpiGrid analytics={analytics} reports={reports} isLoading={isLoading} />
@@ -207,11 +236,67 @@ export default function AdminDashboardPage() {
                 <ActivityOverviewCard
                   monthlyTrends={analytics?.monthlyTrends}
                   categoryVolume={categoryVolume}
+                  reports={reports}
+                  summary={summary}
                 />
               </div>
             </section>
           )}
         </>
+      )}
+
+      {/* Slide-over Decision Support System (DSS) Recommendations Drawer */}
+      {isDssOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-[600] flex justify-end bg-black/40 backdrop-blur-xs animate-in fade-in duration-200"
+          onClick={closeDss}
+        >
+          <div
+            className="relative flex h-full w-full max-w-2xl flex-col bg-surface shadow-2xl animate-in slide-in-from-right duration-200 border-l border-console-border overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Drawer Header */}
+            <div className="flex items-center justify-between border-b border-console-border px-5 py-4 bg-surface-muted/30">
+              <div className="flex items-center gap-2.5">
+                <div className="flex size-8 items-center justify-center rounded-xl bg-brand/15 text-brand shadow-inner">
+                  <Sparkles className="size-4" />
+                </div>
+                <div>
+                  <h2 className="font-display text-sm font-bold tracking-tight text-ink">
+                    {t("Decision Support & Recommendations")}
+                  </h2>
+                  <p className="text-xs text-ink-muted">
+                    {t("Active municipal alerts, SLA risks, and operational guidance")}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeDss}
+                aria-label={t("Close Drawer")}
+                className="rounded-lg p-1.5 text-ink-muted hover:bg-surface-muted hover:text-ink transition-colors active:scale-95"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+
+            {/* Scrollable Drawer Body with AdminDecisionSupportPanel */}
+            <div className="flex-1 overflow-y-auto p-5">
+              <AdminDecisionSupportPanel
+                recommendations={recommendations}
+                onDismiss={dismissRecommendation}
+                isLoading={isLoading}
+                error={error}
+                refreshedAt={refreshedAt}
+                onRefresh={refresh}
+                isRefreshing={isRefreshing}
+              />
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

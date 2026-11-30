@@ -73,6 +73,11 @@ export default function StaffTriageDrawer({
     const other = [];
 
     filteredReports.forEach((r) => {
+      if (r.status === "RESOLVED" || r.status === "CLOSED" || r.status === "REJECTED") {
+        other.push(r);
+        return;
+      }
+
       const isBreached = r.sla?.status === "BREACHED";
       const isUrgent = r.priority === "URGENT";
 
@@ -105,6 +110,8 @@ export default function StaffTriageDrawer({
     const isSelected = report.id === selectedReportId;
     const CatIcon = categoryIcon(report);
     const sla = report.sla;
+    const isBreached = sla?.status === "BREACHED" || report.status === "BREACHED";
+    const isUrgent = String(report.priority || "").toUpperCase() === "URGENT";
 
     return (
       <div
@@ -114,32 +121,33 @@ export default function StaffTriageDrawer({
         tabIndex={0}
         onKeyDown={(e) => e.key === "Enter" && onSelectReport(report)}
         className={cn(
-          "group flex flex-col gap-1.5 rounded-xl p-2.5 text-left transition-all duration-150 cursor-pointer active:scale-[0.99] border",
+          "group flex flex-col gap-2 rounded-xl p-2.5 text-left transition-all duration-150 cursor-pointer active:scale-[0.99] border",
           isSelected
-            ? "bg-brand/10 border-brand/50 shadow-xs"
-            : "border-console-border/40 bg-surface hover:border-console-border hover:bg-surface-muted/60"
+            ? "border-brand bg-brand/5 ring-1 ring-brand/30 shadow-xs"
+            : "border-console-border/70 bg-surface hover:border-console-border hover:bg-surface-muted/50 shadow-[0_1px_2px_rgba(0,0,0,0.02)]",
+          isBreached
+            ? "border-l-[3px] border-l-rose-500"
+            : isUrgent
+            ? "border-l-[3px] border-l-amber-500"
+            : "border-l-[3px] border-l-transparent"
         )}
       >
-        {/* Top Line: Code, Priority, SLA countdown badge */}
-        <div className="flex items-center justify-between gap-1.5">
-          <div className="flex items-center gap-1.5">
-            <span className="font-mono text-[11px] font-bold text-ink-muted">
-              {report.reportCode}
-            </span>
-            <PriorityBadge priority={report.priority} />
-            <ReviewTypeBadge report={report} size="sm" />
-          </div>
+        {/* Row 1: Code (left) & SLA countdown (right) */}
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-mono text-[11px] font-semibold text-ink-muted group-hover:text-ink whitespace-nowrap">
+            {report.reportCode}
+          </span>
 
           {sla && (
             <span
               className={cn(
-                "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums",
+                "inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-semibold tabular-nums shrink-0",
                 sla.status === "BREACHED" &&
-                  "bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-rose-500/25",
+                  "bg-rose-500/10 text-rose-600 dark:text-rose-400 font-bold border border-rose-500/20",
                 sla.status === "AT_RISK" &&
-                  "bg-amber-500/15 text-amber-600 dark:text-amber-400 border border-amber-500/25",
+                  "bg-amber-500/10 text-amber-600 dark:text-amber-400 font-semibold border border-amber-500/20",
                 sla.status === "ON_TRACK" &&
-                  "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25"
+                  "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-medium"
               )}
             >
               {sla.status === "BREACHED" ? (
@@ -157,21 +165,28 @@ export default function StaffTriageDrawer({
           )}
         </div>
 
-        {/* Title, Category & Location */}
-        <div className="flex items-start gap-2">
-          <div className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-muted/90 text-brand mt-0.5">
+        {/* Row 2: Category Icon + Title + Hover Arrow */}
+        <div className="flex items-center gap-2">
+          <div className="flex size-6 shrink-0 items-center justify-center rounded-lg bg-surface-muted text-brand">
             <CatIcon className="size-3.5" style={{ color: report.categoryColor ?? "var(--brand)" }} />
           </div>
-          <div className="min-w-0 flex-1">
-            <h3 className="truncate text-xs font-semibold text-ink group-hover:text-brand transition-colors">
-              {report.title}
-            </h3>
-            <div className="flex items-center gap-1 text-[11px] text-ink-muted truncate mt-0.5">
-              <MapPin className="size-2.5 text-brand shrink-0" />
-              <span className="truncate">{report.addressText || report.categoryName}</span>
-            </div>
+          <h3 className="truncate text-xs font-semibold text-ink group-hover:text-brand transition-colors flex-1">
+            {report.title}
+          </h3>
+          <ChevronRight className="size-3.5 shrink-0 text-ink-muted/40 group-hover:text-brand group-hover:translate-x-0.5 transition-transform" />
+        </div>
+
+        {/* Row 3: Location (left) & Priority/Review Badges (right) */}
+        <div className="flex items-center justify-between gap-2 pt-1 border-t border-console-border/40 text-[11px]">
+          <div className="flex items-center gap-1 text-ink-muted truncate min-w-0">
+            <MapPin className="size-2.5 text-brand shrink-0" />
+            <span className="truncate">{report.addressText || report.categoryName}</span>
           </div>
-          <ChevronRight className="size-4 shrink-0 text-ink-muted/50 group-hover:text-brand group-hover:translate-x-0.5 transition-transform" />
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            <PriorityBadge priority={report.priority} />
+            <ReviewTypeBadge report={report} size="sm" />
+          </div>
         </div>
       </div>
     );
@@ -180,7 +195,7 @@ export default function StaffTriageDrawer({
   return (
     <aside
       aria-label={t("Dispatch Queue")}
-      className="pointer-events-auto absolute bottom-4 right-3 top-20 z-[520] flex w-[350px] sm:w-[390px] flex-col rounded-2xl border border-console-border bg-surface shadow-2xl animate-in fade-in-50 slide-in-from-right-5 duration-200 overflow-hidden"
+      className="pointer-events-auto absolute bottom-3 sm:bottom-4 left-3 sm:left-4 top-16 sm:top-18 z-[520] flex w-[350px] sm:w-[390px] flex-col rounded-2xl border border-console-border bg-surface shadow-2xl animate-in fade-in-50 slide-in-from-left-5 duration-200 overflow-hidden"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-console-border/70 p-4 pb-3 bg-surface-muted/30">
@@ -284,24 +299,22 @@ export default function StaffTriageDrawer({
           <>
             {/* TIER 1: 🚨 Critical & SLA Breached */}
             {(!activeTab || activeTab === "CRITICAL") && (
-              <div className="rounded-xl border border-rose-500/30 bg-rose-500/5 p-2.5">
+              <div className="flex flex-col gap-1.5">
                 <button
                   type="button"
                   onClick={() => toggleSection("critical")}
-                  className="flex w-full items-center justify-between text-left mb-1.5 focus:outline-none"
+                  className="flex w-full items-center justify-between py-1 px-1 text-left focus:outline-none group hover:opacity-80 transition-opacity"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-md bg-rose-500/20 text-rose-600 dark:text-rose-400">
-                      <AlertTriangle className="size-3" />
-                    </span>
-                    <span className="text-xs font-bold text-rose-700 dark:text-rose-400 tracking-wide uppercase">
+                  <div className="flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-rose-500 shrink-0" />
+                    <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 tracking-wider uppercase">
                       {t("1. Critical & Breached SLAs")}
                     </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-rose-500/20 px-1.5 py-0.2 text-[10px] font-bold text-rose-700 dark:text-rose-400 tabular-nums">
+                    <span className="rounded-full bg-rose-500/15 px-1.5 py-0.2 text-[10px] font-bold text-rose-600 dark:text-rose-400 tabular-nums">
                       {criticalReports.length}
                     </span>
+                  </div>
+                  <div>
                     {sectionsOpen.critical ? (
                       <ChevronDown className="size-3.5 text-rose-600 dark:text-rose-400" />
                     ) : (
@@ -311,9 +324,9 @@ export default function StaffTriageDrawer({
                 </button>
 
                 {sectionsOpen.critical && (
-                  <div className="space-y-2 mt-2">
+                  <div className="space-y-1.5">
                     {criticalReports.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-rose-500/30 p-3 text-center text-[11px] text-ink-muted">
+                      <div className="rounded-xl border border-dashed border-console-border/70 p-3 text-center text-[11px] text-ink-muted">
                         {t("No breached or urgent tickets currently active.")}
                       </div>
                     ) : (
@@ -326,24 +339,22 @@ export default function StaffTriageDrawer({
 
             {/* TIER 2: ⚡ Awaiting Dispatch (Ready for Assignment) */}
             {(!activeTab || activeTab === "AWAITING") && (
-              <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-2.5">
+              <div className="flex flex-col gap-1.5">
                 <button
                   type="button"
                   onClick={() => toggleSection("awaiting")}
-                  className="flex w-full items-center justify-between text-left mb-1.5 focus:outline-none"
+                  className="flex w-full items-center justify-between py-1 px-1 text-left focus:outline-none group hover:opacity-80 transition-opacity"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-md bg-amber-500/20 text-amber-600 dark:text-amber-400">
-                      <Clock className="size-3" />
-                    </span>
-                    <span className="text-xs font-bold text-amber-700 dark:text-amber-400 tracking-wide uppercase">
+                  <div className="flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-amber-500 shrink-0" />
+                    <span className="text-[11px] font-bold text-amber-600 dark:text-amber-400 tracking-wider uppercase">
                       {t("2. Ready for Dispatch")}
                     </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-amber-500/20 px-1.5 py-0.2 text-[10px] font-bold text-amber-700 dark:text-amber-400 tabular-nums">
+                    <span className="rounded-full bg-amber-500/15 px-1.5 py-0.2 text-[10px] font-bold text-amber-600 dark:text-amber-400 tabular-nums">
                       {awaitingReports.length}
                     </span>
+                  </div>
+                  <div>
                     {sectionsOpen.awaiting ? (
                       <ChevronDown className="size-3.5 text-amber-600 dark:text-amber-400" />
                     ) : (
@@ -353,9 +364,9 @@ export default function StaffTriageDrawer({
                 </button>
 
                 {sectionsOpen.awaiting && (
-                  <div className="space-y-2 mt-2">
+                  <div className="space-y-1.5">
                     {awaitingReports.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-amber-500/30 p-3 text-center text-[11px] text-ink-muted">
+                      <div className="rounded-xl border border-dashed border-console-border/70 p-3 text-center text-[11px] text-ink-muted">
                         {t("No pending reports awaiting dispatch.")}
                       </div>
                     ) : (
@@ -368,24 +379,22 @@ export default function StaffTriageDrawer({
 
             {/* TIER 3: 🚙 Active In Field (Crews Operating) */}
             {(!activeTab || activeTab === "FIELD") && (
-              <div className="rounded-xl border border-brand/30 bg-brand/5 p-2.5">
+              <div className="flex flex-col gap-1.5">
                 <button
                   type="button"
                   onClick={() => toggleSection("field")}
-                  className="flex w-full items-center justify-between text-left mb-1.5 focus:outline-none"
+                  className="flex w-full items-center justify-between py-1 px-1 text-left focus:outline-none group hover:opacity-80 transition-opacity"
                 >
-                  <div className="flex items-center gap-2">
-                    <span className="flex size-5 items-center justify-center rounded-md bg-brand/20 text-brand">
-                      <Wrench className="size-3" />
-                    </span>
-                    <span className="text-xs font-bold text-brand tracking-wide uppercase">
+                  <div className="flex items-center gap-1.5">
+                    <span className="size-2 rounded-full bg-brand shrink-0" />
+                    <span className="text-[11px] font-bold text-brand tracking-wider uppercase">
                       {t("3. Active In Field")}
                     </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="rounded-full bg-brand/20 px-1.5 py-0.2 text-[10px] font-bold text-brand tabular-nums">
+                    <span className="rounded-full bg-brand/15 px-1.5 py-0.2 text-[10px] font-bold text-brand tabular-nums">
                       {fieldReports.length}
                     </span>
+                  </div>
+                  <div>
                     {sectionsOpen.field ? (
                       <ChevronDown className="size-3.5 text-brand" />
                     ) : (
@@ -395,9 +404,9 @@ export default function StaffTriageDrawer({
                 </button>
 
                 {sectionsOpen.field && (
-                  <div className="space-y-2 mt-2">
+                  <div className="space-y-1.5">
                     {fieldReports.length === 0 ? (
-                      <div className="rounded-lg border border-dashed border-brand/30 p-3 text-center text-[11px] text-ink-muted">
+                      <div className="rounded-xl border border-dashed border-console-border/70 p-3 text-center text-[11px] text-ink-muted">
                         {t("No crews currently dispatched in the field.")}
                       </div>
                     ) : (
@@ -408,13 +417,13 @@ export default function StaffTriageDrawer({
               </div>
             )}
 
-            {/* Other / Unclassified (if any) */}
+            {/* Completed / Closed (when toggled visible) */}
             {otherReports.length > 0 && !activeTab && (
-              <div className="rounded-xl border border-console-border/70 bg-surface-muted/40 p-2.5">
-                <span className="text-xs font-bold text-ink-muted tracking-wide uppercase block mb-2">
-                  {t("Other Reports ({count})", { count: otherReports.length })}
+              <div className="flex flex-col gap-1.5">
+                <span className="text-[11px] font-bold text-ink-muted tracking-wider uppercase block px-1 py-1">
+                  {t("Completed / Closed ({count})", { count: otherReports.length })}
                 </span>
-                <div className="space-y-2">
+                <div className="space-y-1.5">
                   {otherReports.map((r) => renderReportCard(r))}
                 </div>
               </div>

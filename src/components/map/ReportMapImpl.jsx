@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { MapContainer, TileLayer, Marker, CircleMarker, Tooltip, useMap, ZoomControl } from "react-leaflet";
 import MarkerClusterGroup from "react-leaflet-cluster";
 import L from "leaflet";
@@ -6,7 +6,7 @@ import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster/dist/MarkerCluster.css";
 import "leaflet.markercluster/dist/MarkerCluster.Default.css";
 import { cn } from "@/lib/utils";
-import { categoryDivIcon, clusterIconFn } from "./leafletIcons";
+import { categoryDivIcon, clusterIconFn, getPinAlertFlags } from "./leafletIcons";
 import { useMapStyle, MAP_STYLES } from "./useMapStyle";
 import MapStyleSwitcher from "./MapStyleSwitcher";
 import { categoryIcon } from "@/lib/categoryIcons";
@@ -115,7 +115,7 @@ function MapController({ pins, selectedPinId, fitToPins, focusLatLng, resizeSign
  * Shows Category Name with glyph icon and color accent,
  * report code, status with colored dot, and priority with icon & semantic text color.
  */
-function MapPinTooltip({ pin }) {
+function MapPinTooltip({ pin, direction = "top" }) {
   const { t } = useLanguage();
   const statusKey = pin.status?.toUpperCase() || "IN_PROGRESS";
   const priorityKey = pin.priority?.toUpperCase() || "NORMAL";
@@ -191,9 +191,119 @@ function MapPinTooltip({ pin }) {
         </div>
       </div>
 
-      {/* Downward pointing triangle arrow */}
-      <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 size-2 rotate-45 border-b border-r border-console-border bg-surface" />
+      {/* Dynamic pointing triangle arrow matching tooltip direction */}
+      {direction === "bottom" ? (
+        <div className="absolute -top-1 left-1/2 -translate-x-1/2 size-2 rotate-45 border-t border-l border-console-border bg-surface" />
+      ) : (
+        <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 size-2 rotate-45 border-b border-r border-console-border bg-surface" />
+      )}
     </div>
+  );
+}
+
+/**
+ * Automatically adjusts tooltip positioning so tooltips always stay entirely inside the visible map area
+ * and never clip off the top/bottom/sides or get covered by floating HUD controls.
+ */
+function TooltipBoundaryController() {
+  const map = useMap();
+
+  useEffect(() => {
+    const handleTooltipOpen = (e) => {
+      const el = e.tooltip?.getElement();
+      if (!el) return;
+
+      requestAnimationFrame(() => {
+        if (!el.isConnected) return;
+        const mapEl = map.getContainer();
+        if (!mapEl) return;
+
+        const mapRect = mapEl.getBoundingClientRect();
+        const tipRect = el.getBoundingClientRect();
+
+        let shiftX = 0;
+        let shiftY = 0;
+
+        const pad = 12;
+        const minTop = mapRect.top + pad;
+        const maxBottom = mapRect.bottom - pad;
+        const minLeft = mapRect.left + pad;
+        const maxRight = mapRect.right - pad;
+
+        if (tipRect.top < minTop) {
+          shiftY = minTop - tipRect.top;
+        } else if (tipRect.bottom > maxBottom) {
+          shiftY = maxBottom - tipRect.bottom;
+        }
+
+        if (tipRect.left < minLeft) {
+          shiftX = minLeft - tipRect.left;
+        } else if (tipRect.right > maxRight) {
+          shiftX = maxRight - tipRect.right;
+        }
+
+        if (shiftX !== 0 || shiftY !== 0) {
+          el.style.transform += ` translate3d(${shiftX}px, ${shiftY}px, 0)`;
+        }
+      });
+    };
+
+    map.on("tooltipopen", handleTooltipOpen);
+    return () => {
+      map.off("tooltipopen", handleTooltipOpen);
+    };
+  }, [map]);
+
+  return null;
+}
+
+/**
+ * Individual Map Marker with dynamic upward/downward tooltip positioning
+ * to ensure tooltips never get covered or clipped off the top.
+ */
+function ReportPinMarker({ pin, selectedPinId, onPinClick }) {
+  const map = useMap();
+  const [direction, setDirection] = useState("top");
+
+  const { isBreached, isUrgent } = getPinAlertFlags(pin);
+
+  const handleMouseOver = useCallback(() => {
+    try {
+      const point = map.latLngToContainerPoint([pin.latitude, pin.longitude]);
+      // If marker is in the top 180px of map area, flip tooltip downwards
+      if (point.y < 180) {
+        setDirection("bottom");
+      } else {
+        setDirection("top");
+      }
+    } catch {
+      // fallback
+    }
+  }, [map, pin.latitude, pin.longitude]);
+
+  return (
+    <Marker
+      position={[pin.latitude, pin.longitude]}
+      zIndexOffset={isUrgent ? 1000 : undefined}
+      icon={categoryDivIcon(
+        pin.categoryColor ?? "#475569",
+        { name: pin.categoryName, icon: pin.categoryIcon },
+        { selected: pin.id === selectedPinId, isBreached, isUrgent }
+      )}
+      eventHandlers={{
+        click: () => onPinClick?.(pin),
+        mouseover: handleMouseOver,
+      }}
+    >
+      <Tooltip
+        direction={direction}
+        offset={direction === "bottom" ? [0, 16] : [0, -16]}
+        opacity={1}
+        className="report-pin-tooltip"
+      >
+        <MapPinTooltip pin={pin} direction={direction} />
+      </Tooltip>
+    </Marker>
   );
 }
 
@@ -227,36 +337,14 @@ export default function ReportMapImpl({
 }) {
   const { mapStyle, setMapStyle, currentConfig } = useMapStyle(propMapStyle);
 
-  const markers = pins.map((pin) => {
-    const isBreached = Boolean(
-      pin.isSlaBreached ||
-      pin.slaStatus === "BREACHED" ||
-      pin.sla?.status === "BREACHED" ||
-      pin.status === "BREACHED"
-    );
-
-    return (
-      <Marker
-        key={pin.id}
-        position={[pin.latitude, pin.longitude]}
-        icon={categoryDivIcon(
-          pin.categoryColor ?? "#475569",
-          { name: pin.categoryName, icon: pin.categoryIcon },
-          { selected: pin.id === selectedPinId, isBreached }
-        )}
-        eventHandlers={{ click: () => onPinClick?.(pin) }}
-      >
-        <Tooltip
-          direction="top"
-          offset={[0, -16]}
-          opacity={1}
-          className="report-pin-tooltip"
-        >
-          <MapPinTooltip pin={pin} />
-        </Tooltip>
-      </Marker>
-    );
-  });
+  const markers = pins.map((pin) => (
+    <ReportPinMarker
+      key={pin.id}
+      pin={pin}
+      selectedPinId={selectedPinId}
+      onPinClick={onPinClick}
+    />
+  ));
 
   return (
     <div className={cn("relative isolate h-full w-full", className)}>
@@ -274,6 +362,7 @@ export default function ReportMapImpl({
         className="h-full w-full"
       >
         {zoomControl && <ZoomControl position={zoomControlPosition} />}
+        <TooltipBoundaryController />
         <MapController
           pins={pins}
           selectedPinId={selectedPinId}

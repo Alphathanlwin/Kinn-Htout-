@@ -68,7 +68,7 @@ export default function Topbar({
         >
           <Bell className="size-[18px] stroke-[1.8] text-ink" />
           {unreadCount > 0 && (
-            <span className="absolute right-1 top-1 flex size-4 items-center justify-center rounded-full bg-status-rejected font-mono text-[9px] font-bold text-ink-onbrand shadow-xs">
+            <span className="absolute right-0.5 top-0.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[10px] font-bold leading-none text-white ring-2 ring-surface">
               {unreadCount > 9 ? "9+" : unreadCount}
             </span>
           )}

@@ -29,7 +29,7 @@ export default function MapStyleSwitcher({
   return (
     <div
       className={cn(
-        "pointer-events-auto absolute z-[500] bottom-3.5 right-14 sm:bottom-3.5 sm:right-16",
+        "pointer-events-auto absolute z-[500] bottom-3.5 left-3 sm:bottom-4 sm:left-4",
         className
       )}
     >

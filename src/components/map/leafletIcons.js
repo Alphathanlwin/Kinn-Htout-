@@ -1,6 +1,31 @@
 import L from "leaflet";
 import { categoryGlyphSvg } from "@/lib/categoryIcons";
 
+const INACTIVE_PIN_STATUSES = new Set(["CLOSED", "RESOLVED", "REJECTED"]);
+
+/**
+ * Computes whether a map pin should display active urgent/SLA-breached alerts.
+ * Closed, resolved, and rejected pins never pulse or glow even if their priority was URGENT.
+ */
+export function getPinAlertFlags(pin = {}) {
+  const isInactive = INACTIVE_PIN_STATUSES.has(String(pin.status || "").toUpperCase());
+  const isBreached =
+    !isInactive &&
+    Boolean(
+      pin.isSlaBreached ||
+        pin.slaStatus === "BREACHED" ||
+        pin.sla?.status === "BREACHED" ||
+        pin.status === "BREACHED"
+    );
+  const isUrgent =
+    !isInactive &&
+    Boolean(
+      String(pin.priority || "").toUpperCase() === "URGENT" ||
+        (pin.priorityScore != null && pin.priorityScore >= 80)
+    );
+  return { isBreached, isUrgent };
+}
+
 /**
  * Every pin is a divIcon (inline-styled circle), never L.marker()/L.Icon.Default —
  * this sidesteps Vite's classic "default marker image 404s" bug entirely instead
@@ -11,23 +36,31 @@ import { categoryGlyphSvg } from "@/lib/categoryIcons";
  * @param {string} colorHex  pin fill
  * @param {{name?: string, icon?: string}} category  used to pick the glyph
  */
-export function categoryDivIcon(colorHex, category, { selected = false, isBreached = false } = {}) {
+export function categoryDivIcon(colorHex, category, { selected = false, isBreached = false, isUrgent = false } = {}) {
   const size = selected ? 34 : 28;
   const glyph = selected ? 18 : 15;
   const shadow = "0 1px 3px rgba(0,0,0,0.4)";
-  const ring = selected
-    ? `0 0 0 3px rgba(37,99,235,0.4), ${shadow}`
-    : isBreached
-    ? `0 0 0 2.5px #ef4444, ${shadow}`
-    : shadow;
+  const hasWave = isUrgent || isBreached;
 
-  const breachedWaves = isBreached
+  const centerStyle = isUrgent
+    ? `position:relative;z-index:2;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${colorHex};border:2px solid white;animation:urgent-center-glow 1.8s ease-in-out infinite;`
+    : `position:relative;z-index:2;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${colorHex};border:2px solid white;box-shadow:${
+        selected
+          ? `0 0 0 3px rgba(37,99,235,0.4), ${shadow}`
+          : isBreached
+          ? `0 0 0 2.5px #ef4444, ${shadow}`
+          : shadow
+      };`;
+
+  const waves = isUrgent
+    ? `<span class="urgent-sonar-wave urgent-sonar-wave-1"></span><span class="urgent-sonar-wave urgent-sonar-wave-2"></span><span class="urgent-sonar-wave urgent-sonar-wave-3"></span>`
+    : isBreached
     ? `<span class="sla-breached-wave-1"></span><span class="sla-breached-wave-2"></span>`
     : "";
 
   return L.divIcon({
-    className: isBreached ? "sla-breached-marker" : "",
-    html: `<span class="sla-marker-wrapper" style="position:relative;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;overflow:visible;">${breachedWaves}<span style="position:relative;z-index:2;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;border-radius:9999px;background:${colorHex};border:2px solid white;box-shadow:${ring};">${categoryGlyphSvg(
+    className: hasWave ? "urgent-marker-container sla-breached-marker" : "",
+    html: `<span class="sla-marker-wrapper" style="position:relative;display:flex;align-items:center;justify-content:center;width:${size}px;height:${size}px;overflow:visible;">${waves}<span style="${centerStyle}">${categoryGlyphSvg(
       category ?? {},
       { size: glyph }
     )}</span></span>`,

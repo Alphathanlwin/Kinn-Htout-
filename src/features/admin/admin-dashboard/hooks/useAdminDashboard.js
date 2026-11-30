@@ -1,124 +1,83 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { adminDashboardApi } from "../api/adminDashboardApi";
 import { computeDashboardAnalytics } from "../lib/dashboardAnalytics";
 import { generateAdminRecommendations } from "../lib/dssRules";
 
-// Module-level cache for instant SWR navigation between console tabs
 let adminDashboardCache = null;
-let adminDashboardCacheTime = 0;
-const CACHE_TTL_MS = 60_000;
+const REFRESH_MS = 60_000;
 
-/** Owns the admin dashboard's summary data, department workload, and actionable KPIs. */
+/** Fetch a complete snapshot; an unavailable source must not look like an empty queue. */
 export function useAdminDashboard() {
-  const [summary, setSummary] = useState(() => adminDashboardCache?.summary ?? null);
-  const [categoryVolume, setCategoryVolume] = useState(() => adminDashboardCache?.categoryVolume ?? []);
-  const [departmentPerformance, setDepartmentPerformance] = useState(() => adminDashboardCache?.departmentPerformance ?? []);
-  const [reports, setReports] = useState(() => adminDashboardCache?.reports ?? []);
-  const [analytics, setAnalytics] = useState(() => adminDashboardCache?.analytics ?? null);
-  const [recommendations, setRecommendations] = useState(() => adminDashboardCache?.recommendations ?? []);
-  const [dismissedRecIds, setDismissedRecIds] = useState(() => {
-    try {
-      const stored = sessionStorage.getItem("admin_dismissed_recs");
-      return stored ? JSON.parse(stored) : [];
-    } catch {
-      return [];
-    }
-  });
+  const [snapshot, setSnapshot] = useState(() => adminDashboardCache);
   const [isLoading, setIsLoading] = useState(() => !adminDashboardCache);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [reviewed, setReviewed] = useState({});
+  const fetching = useRef(false);
 
-  const dismissRecommendation = useCallback((id) => {
-    setDismissedRecIds((prev) => {
-      const updated = prev.includes(id) ? prev : [...prev, id];
-      try {
-        sessionStorage.setItem("admin_dismissed_recs", JSON.stringify(updated));
-      } catch {
-        // ignore sessionStorage errors
-      }
-      return updated;
-    });
-  }, []);
-
-  const fetchAll = useCallback(async ({ silent = false } = {}) => {
-    if (!silent && !adminDashboardCache) setIsLoading(true);
-    setError(null);
+  const fetchAll = useCallback(async () => {
+    if (fetching.current) return;
+    fetching.current = true;
+    setIsRefreshing(true);
     try {
-      const results = await Promise.allSettled([
+      const [summary, categoryVolume, departmentPerformance, reports] = await Promise.all([
         adminDashboardApi.getSummary(),
         adminDashboardApi.getCategoryVolume(),
         adminDashboardApi.getDepartmentPerformance(),
-        adminDashboardApi.getReports({ size: 100 }),
+        adminDashboardApi.getAllReports(),
       ]);
-
-      const summaryData = results[0].status === "fulfilled" ? results[0].value : null;
-      const categoryData = results[1].status === "fulfilled" ? results[1].value : [];
-      const deptData = results[2].status === "fulfilled" ? results[2].value : [];
-      
-      const rawReports = results[3].status === "fulfilled"
-        ? (Array.isArray(results[3].value) ? results[3].value : results[3].value?.content ?? [])
-        : [];
-
-      setSummary(summaryData);
-      setCategoryVolume(categoryData);
-      setDepartmentPerformance(deptData);
-      setReports(rawReports);
-
-      // Compute dynamic actionable KPIs
-      const computed = computeDashboardAnalytics({
-        summary: summaryData,
-        departmentStats: deptData,
-        categoryVolume: categoryData,
-        reports: rawReports,
-      });
-      setAnalytics(computed);
-
-      // Compute DSS recommendations
-      const recs = generateAdminRecommendations({
-        summary: summaryData,
-        departmentStats: deptData,
-        reports: rawReports,
-        analytics: computed,
-      });
-      setRecommendations(recs);
-
-      // Update module-level cache
-      adminDashboardCache = {
-        summary: summaryData,
-        categoryVolume: categoryData,
-        departmentPerformance: deptData,
-        reports: rawReports,
-        analytics: computed,
-        recommendations: recs,
-      };
-      adminDashboardCacheTime = Date.now();
+      if (!summary || !Array.isArray(categoryVolume) || !Array.isArray(departmentPerformance)) {
+        throw new Error("Dashboard data is incomplete. Refresh to retry.");
+      }
+      const analytics = computeDashboardAnalytics({ summary, categoryVolume, departmentStats: departmentPerformance, reports });
+      const recommendations = generateAdminRecommendations({ summary, departmentStats: departmentPerformance, reports, analytics });
+      const next = { summary, categoryVolume, departmentPerformance, reports, analytics, recommendations, refreshedAt: new Date().toISOString() };
+      adminDashboardCache = next;
+      setSnapshot(next);
+      setError(null);
     } catch (err) {
-      setError(err?.response?.data?.message ?? "Failed to load dashboard data");
+      setError(err?.response?.data?.message ?? err.message ?? "Unable to refresh decision support.");
     } finally {
+      fetching.current = false;
       setIsLoading(false);
+      setIsRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    const isCacheStale = Date.now() - adminDashboardCacheTime > CACHE_TTL_MS;
-    if (!adminDashboardCache || isCacheStale) {
-      fetchAll({ silent: !!adminDashboardCache });
-    }
+    fetchAll();
+    const refreshVisible = () => { if (document.visibilityState === "visible") fetchAll(); };
+    const timer = window.setInterval(refreshVisible, REFRESH_MS);
+    window.addEventListener("focus", refreshVisible);
+    document.addEventListener("visibilitychange", refreshVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", refreshVisible);
+      document.removeEventListener("visibilitychange", refreshVisible);
+    };
   }, [fetchAll]);
 
-  // Filter out recommendations that user has acknowledged or dismissed in this session
-  const activeRecommendations = recommendations.filter((r) => !dismissedRecIds.includes(r.id));
+  // Review is not resolution: the recommendation remains visible until its cause is fixed.
+  const dismissRecommendation = useCallback((id) => {
+    const rec = snapshot?.recommendations.find((item) => item.id === id);
+    if (rec) setReviewed((prev) => ({ ...prev, [id]: JSON.stringify([rec.reason, rec.evidence, rec.owner]) }));
+  }, [snapshot]);
+  const recommendations = (snapshot?.recommendations ?? []).map((rec) => ({
+    ...rec,
+    acknowledged: reviewed[rec.id] === JSON.stringify([rec.reason, rec.evidence, rec.owner]),
+  }));
 
   return {
-    summary,
-    categoryVolume,
-    departmentPerformance,
-    reports,
-    analytics,
-    recommendations: activeRecommendations,
+    summary: snapshot?.summary ?? null,
+    categoryVolume: snapshot?.categoryVolume ?? [],
+    departmentPerformance: snapshot?.departmentPerformance ?? [],
+    reports: snapshot?.reports ?? [],
+    analytics: snapshot?.analytics ?? null,
+    recommendations,
     rawRecommendations: recommendations,
     dismissRecommendation,
-    isLoading,
-    error,
+    refreshedAt: snapshot?.refreshedAt,
+    isLoading, isRefreshing, error,
     refresh: fetchAll,
   };
 }

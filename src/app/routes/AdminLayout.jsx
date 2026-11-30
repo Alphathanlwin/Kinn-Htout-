@@ -9,6 +9,7 @@ import {
   FileText,
   Map,
   ScrollText,
+  BarChart3,
 } from "lucide-react";
 import ConsoleShell from "@/components/layout/ConsoleShell";
 import { useAuth } from "@/app/providers/AuthProvider";
@@ -21,6 +22,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/admin", label: "Dashboard", icon: LayoutDashboard, end: true },
       { href: "/admin/reports", label: "Reports", icon: FileText },
+      { href: "/admin/summary-reports", label: "Summary Reports", icon: BarChart3 },
       { href: "/admin/map", label: "Map View", icon: Map },
       { href: "/admin/audit", label: "Audit Logs", icon: ScrollText },
     ],

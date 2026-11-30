@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { consoleReportsApi } from "../api/consoleReportsApi";
+import { clearReportMapCache } from "@/features/report-map";
 
 /** Loads one report's detail, history and comments, and exposes the console mutation actions. */
 export function useConsoleReportDetail(id) {
@@ -34,29 +35,34 @@ export function useConsoleReportDetail(id) {
 
   async function changeStatus(payload) {
     const updated = await consoleReportsApi.changeStatus(id, payload);
+    clearReportMapCache();
     setReport(updated);
     setHistory(await consoleReportsApi.getHistory(id));
   }
 
   async function approve() {
     const updated = await consoleReportsApi.approve(id);
+    clearReportMapCache();
     setReport(updated);
     setHistory(await consoleReportsApi.getHistory(id));
   }
 
   async function reject(rejectionReason) {
     const updated = await consoleReportsApi.reject(id, rejectionReason);
+    clearReportMapCache();
     setReport(updated);
     setHistory(await consoleReportsApi.getHistory(id));
   }
 
   async function setPriority(priority) {
     const updated = await consoleReportsApi.setPriority(id, priority);
+    clearReportMapCache();
     setReport(updated);
   }
 
   async function assign(payload) {
     const updated = await consoleReportsApi.assign(id, payload);
+    clearReportMapCache();
     setReport(updated);
   }
 
@@ -72,6 +78,7 @@ export function useConsoleReportDetail(id) {
 
   async function overrideAi(payload) {
     const updated = await consoleReportsApi.overrideAi(id, payload);
+    clearReportMapCache();
     setReport(updated);
     setHistory(await consoleReportsApi.getHistory(id));
   }
