@@ -6,7 +6,7 @@ export const TOKEN_STORAGE_KEY = "cirs-token";
 // on Windows to avoid IPv6 ::1 loopback hangs), adapt the API base URL to match
 // the active hostname so connections succeed instantly without IPv6 timeouts.
 const resolveApiBaseUrl = () => {
-  const configured = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8081/api";
+  const configured = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080/api";
   if (typeof window !== "undefined" && window.location.hostname === "127.0.0.1") {
     return configured.replace("://localhost:", "://127.0.0.1:");
   }

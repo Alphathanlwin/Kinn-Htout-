@@ -18,12 +18,14 @@ backend/.env
 backend/src/main/resources/application-local.properties
 
 # ---- Frontend (Vite + React) ----
-node_modules/
-dist/
-dist-ssr/
-.env
-.env.local
-*.tsbuildinfo
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/.env
+frontend/.env.local
+frontend/*.tsbuildinfo
+
+# ---- General ----
 *.log
 npm-debug.log*
 .DS_Store
