@@ -7,7 +7,7 @@
 | Database | PostgreSQL 15+ |
 | ORM | Hibernate (via Spring Data JPA) |
 | Schema Management | Hibernate auto-generation from entity annotations (`ddl-auto=update` in dev) |
-| Total Tables | 11 |
+| Total Tables | 12 |
 | Seed Data | Roles, one Admin user, 6 departments, default categories — loaded by `common/config/DataSeeder` on startup |
 
 > **NEVER guess a field, type, or enum value. This file is the single source of truth.**
@@ -70,7 +70,9 @@ Single table for all three roles (see Decision D5 in `project-overview.md`).
 | contact_email | VARCHAR | |
 | is_active | BOOLEAN | NOT NULL, default true |
 
-**Seeded departments:** Electricity, Roads, Water, Sanitation, Parks, Buildings
+**Seeded departments (7):** Roads & Bridges Department, Buildings Department, Water & Sanitation
+Department, Drainage Management Department, Urban Environmental Conservation & Cleansing
+Department, Playgrounds, Parks & Gardens Department, Yangon Electricity Supply Corporation (YESC)
 
 ---
 
@@ -85,17 +87,26 @@ Single table for all three roles (see Decision D5 in `project-overview.md`).
 | icon | VARCHAR | Icon key for map pins and filter chips |
 | color_hex | VARCHAR(7) | Map pin colour |
 | is_active | BOOLEAN | NOT NULL, default true |
+| severity_weight | INTEGER | NOT NULL, default 3 — range 1 (minor) to 5 (severe); feeds `PriorityService`'s automatic priority score on report approval |
 
-**Seeded categories → department mapping:**
+**Seeded categories → department mapping (14):**
 
 | Category | Routes to |
 |----------|-----------|
-| Street Lighting / Power Outage | Electricity |
-| Pothole / Damaged Road | Roads |
-| Water Leakage / Drainage | Water |
-| Garbage / Sanitation | Sanitation |
-| Park & Public Space | Parks |
-| Damaged Public Building | Buildings |
+| Pothole / Damaged Road Surface | Roads & Bridges Department |
+| Damaged Footpath or Pedestrian Bridge | Roads & Bridges Department |
+| Unsafe or Damaged Public Building | Buildings Department |
+| Illegal or Unsafe Construction | Buildings Department |
+| Water Pipe Leak or Burst Main | Water & Sanitation Department |
+| Water Supply Failure | Water & Sanitation Department |
+| Blocked Drain or Clogged Culvert | Drainage Management Department |
+| Street Flooding | Drainage Management Department |
+| Uncollected Garbage | Urban Environmental Conservation & Cleansing Department |
+| Illegal Dumping | Urban Environmental Conservation & Cleansing Department |
+| Damaged Park or Playground Equipment | Playgrounds, Parks & Gardens Department |
+| Fallen Tree or Overgrown Vegetation | Playgrounds, Parks & Gardens Department |
+| Street Light Outage | Yangon Electricity Supply Corporation (YESC) |
+| Power Outage or Exposed Cable | Yangon Electricity Supply Corporation (YESC) |
 
 ---
 
@@ -112,11 +123,14 @@ Single table for all three roles (see Decision D5 in `project-overview.md`).
 | reporter_id | BIGINT (FK) | → `users.id`, NOT NULL |
 | assigned_staff_id | BIGINT (FK) | → `users.id` (nullable) |
 | status | VARCHAR (Enum → `ReportStatus`) | NOT NULL, default `PENDING_APPROVAL` |
-| priority | VARCHAR (Enum → `ReportPriority`) | NOT NULL, default `NORMAL` |
+| priority | VARCHAR (Enum → `ReportPriority`) | NOT NULL, default `NORMAL` — set automatically by `PriorityService` on approval; may still be overridden afterward via `PATCH /api/reports/{id}/priority` |
+| priority_score | INTEGER | nullable — the raw score `PriorityService` computed (category severity + duplicate-count bonus + report-age bonus), kept for transparency/demo purposes; `null` until the report is approved |
 | latitude | DECIMAL(10,7) | NOT NULL |
 | longitude | DECIMAL(10,7) | NOT NULL |
 | address_text | VARCHAR | Reverse-geocoded or typed by the citizen |
 | rejection_reason | VARCHAR | Required when status = `REJECTED` |
+| duplicate_checked | BOOLEAN | NOT NULL, default false — set true only when a citizen explicitly dismissed a duplicate warning ("No, this is different"); see `DuplicateDetectionService` |
+| is_anonymous | BOOLEAN | NOT NULL, default false — opt-in at submission. When true the reporter is masked on the public feed ("Anonymous Citizen"); `reporter_id` is still stored so ADMIN/STAFF retain full accountability (pseudo-anonymous) |
 | created_at | TIMESTAMP | NOT NULL |
 | updated_at | TIMESTAMP | |
 | approved_at | TIMESTAMP | |
@@ -221,12 +235,13 @@ Service rules: `citizen_id` must equal `report.reporter_id`; report status must 
 | type | VARCHAR (Enum → `NotificationType`) | NOT NULL |
 | title | VARCHAR | NOT NULL |
 | message | VARCHAR | NOT NULL |
+| rating | INTEGER | nullable — the 1-5 star rating, set only on feedback-related notifications |
 | is_read | BOOLEAN | NOT NULL, default false |
 | created_at | TIMESTAMP | NOT NULL |
 
 **Enum: `NotificationType`** — `NEW_REPORT`, `URGENT_REPORT`, `REPORT_WAITING_TOO_LONG`, `DEPARTMENT_MENTION`, `STATUS_CHANGED`, `REPORT_APPROVED`, `REPORT_REJECTED`, `REPORT_COMPLETED`, `ACCOUNT_APPROVED`, `ACCOUNT_REJECTED`
 
-Recipient rules: citizens receive status/account notifications about their own records; staff receive `NEW_REPORT`, `URGENT_REPORT`, `REPORT_WAITING_TOO_LONG`, and `DEPARTMENT_MENTION` for their own department; admins receive new-report and new-account notifications.
+Recipient rules: citizens receive status/account notifications about their own records; staff receive `NEW_REPORT`, `URGENT_REPORT`, `REPORT_WAITING_TOO_LONG`, and `DEPARTMENT_MENTION` for their own department; admins receive new-report and new-account notifications. When a citizen leaves feedback on a resolved report, both the reporter and the department's staff are notified (`rating` populated on both); if staff had already closed the report before feedback arrived, only the department staff get a "New feedback received" notification (the status doesn't change again).
 
 ---
 
@@ -243,9 +258,61 @@ Immutable ledger backing the leaderboard.
 | reason | VARCHAR (Enum → `PointReason`) | NOT NULL |
 | created_at | TIMESTAMP | NOT NULL |
 
-**Enum: `PointReason`** — `REPORT_APPROVED` (+10), `REPORT_RESOLVED` (+20), `FEEDBACK_GIVEN` (+5), `REPORT_REJECTED` (−5)
+**Enum: `PointReason`** — `REPORT_APPROVED` (+10), `REPORT_RESOLVED` (+25), `FEEDBACK_GIVEN` (+5), `REPORT_REJECTED` (−5), `CONFIRMATION_GIVEN` (+3)
 
 Rule: a `(user_id, report_id, reason)` triple must be unique — never award the same event twice.
+
+---
+
+### 12. `report_confirmations`
+
+A citizen confirming "me too, this is the same issue" on an existing report instead of filing a duplicate (see `DuplicateDetectionService`, Decision D20).
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| id | BIGINT (PK) | Auto-increment |
+| report_id | BIGINT (FK) | → `reports.id`, NOT NULL |
+| citizen_id | BIGINT (FK) | → `users.id`, NOT NULL |
+| created_at | TIMESTAMP | NOT NULL |
+
+Constraint: UNIQUE `(report_id, citizen_id)` — a citizen can only confirm the same report once (pre-checked in `ReportService` before insert, same pattern as `feedback`'s one-per-report check, and backed by the DB unique constraint).
+
+---
+
+### 13. `audit_logs`
+
+Immutable trail of administrative and staff operations that change system state
+(account reviews, department/category changes, report approvals and
+transitions). Never updated, never deleted. Written by `AuditService.record()`
+in its own `REQUIRES_NEW` transaction so an audit-write failure can never break
+the operation being recorded. Actor and target are stored as **denormalised
+snapshots** (id + label), not FK relations — the row stays readable even after
+the actor or target is renamed or deactivated (same plain-FK-id convention
+`users.department_id` follows).
+
+| Column | Type | Constraints |
+|--------|------|-------------|
+| id | BIGINT (PK) | Auto-increment |
+| actor_id | BIGINT | nullable (null = system action); NOT a FK — snapshot only |
+| actor_name | VARCHAR(150) | NOT NULL (full name at the time, or `"System"`) |
+| actor_email | VARCHAR(150) | nullable |
+| action | VARCHAR(40) (Enum → `AuditAction`) | NOT NULL |
+| target_type | VARCHAR(30) | NOT NULL — `USER` \| `DEPARTMENT` \| `CATEGORY` \| `REPORT` |
+| target_id | BIGINT | nullable — snapshot only, not a FK |
+| target_label | VARCHAR(300) | NOT NULL — human snapshot (e.g. `RPT-2026-0007 — Broken streetlight`) |
+| details | VARCHAR(500) | nullable — state change (`PENDING → APPROVED`), reason, etc. |
+| created_at | TIMESTAMP | NOT NULL |
+
+**Indexes:** `created_at`, `action`, `actor_id`.
+
+**Enum: `AuditAction`** — `USER_APPROVED`, `USER_REJECTED`, `USER_SUSPENDED`,
+`STAFF_CREATED`, `DEPARTMENT_CREATED`, `DEPARTMENT_UPDATED`,
+`DEPARTMENT_DEACTIVATED`, `CATEGORY_CREATED`, `CATEGORY_UPDATED`,
+`CATEGORY_DEACTIVATED`, `REPORT_APPROVED`, `REPORT_REJECTED`,
+`REPORT_STATUS_CHANGED`, `REPORT_ASSIGNED`, `REPORT_PRIORITY_CHANGED`
+
+Append-only: no update or delete endpoint exists. Exposed read-only through
+`GET /api/audit-logs` (ADMIN only).
 
 ---
 
@@ -265,12 +332,13 @@ Rule: a `(user_id, report_id, reason)` triple must be unique — never award the
                                          │  ┌──────────┐
        (reporter) 1:N ───────────────────┴─▶│  Report  │
                                             └────┬─────┘
-                 ┌───────────────┬──────────────┼──────────────┐
-                 │ 1:N           │ 1:N          │ 1:N          │ 1:1
-                 ▼               ▼              ▼              ▼
-        ┌──────────────┐ ┌──────────────┐ ┌───────────┐ ┌──────────┐
-        │ ReportImage  │ │StatusHistory │ │  Comment  │ │ Feedback │
-        └──────────────┘ └──────────────┘ └───────────┘ └──────────┘
+                 ┌───────────────┬──────────────┼──────────────┬──────────────┐
+                 │ 1:N           │ 1:N          │ 1:N          │ 1:1          │ 1:N
+                 ▼               ▼              ▼              ▼              ▼
+        ┌──────────────┐ ┌──────────────┐ ┌───────────┐ ┌──────────┐ ┌──────────────┐
+        │ ReportImage  │ │StatusHistory │ │  Comment  │ │ Feedback │ │ Confirmation │
+        └──────────────┘ └──────────────┘ └───────────┘ └──────────┘ └──────────────┘
+                                                                        (also 1:N from User)
 ```
 
 ## Relationships Summary
@@ -290,19 +358,22 @@ Rule: a `(user_id, report_id, reason)` triple must be unique — never award the
 | Report → Feedback | 1:1 | Unique constraint on report_id |
 | User → Notification | 1:N | Cascade on user delete |
 | User → PointTransaction | 1:N | Append-only ledger |
+| Report → ReportConfirmation | 1:N | Unique per `(report_id, citizen_id)` |
+| User (citizen) → ReportConfirmation | 1:N | A citizen may confirm many different reports, but each report only once |
 
 ## Repository Layer
 
 | Repository | Custom Query Methods |
 |------------|----------------------|
 | `RoleRepository` | `findByName(RoleName)` |
-| `UserRepository` | `findByEmail()`, `existsByEmail()`, `existsByPhone()`, `existsByNrcNumber()`, `findByAccountStatus()`, `findByRoleName()`, `findByDepartmentId()`, `findTop10ByRoleNameOrderByCreatedAtDesc()`, `countByAccountStatus()` |
+| `UserRepository` | `findByEmail()`, `existsByEmail()`, `existsByPhone()`, `existsByNrcNumber()`, `findByAccountStatus()`, `findByRoleName()`, `findByRoleNameAndAccountStatus()`, `findByDepartmentId()`, `findTop10ByRoleNameOrderByCreatedAtDesc()`, `countByAccountStatus()` |
 | `DepartmentRepository` | `findByName()`, `findByActiveTrue()` |
 | `CategoryRepository` | `findByName()`, `findByActiveTrue()`, `findByDepartmentId()` |
-| `ReportRepository` | `findByReporterId()`, `findByStatus()`, `findByDepartmentId()`, `findByDepartmentIdAndStatus()`, `findByCategoryId()`, `findByCreatedAtBetween()`, `findByReportCode()`, `countByStatus()`, `countByDepartmentIdAndStatus()`, `findByStatusAndCreatedAtBefore()` (waiting-too-long alerts), `findByLatitudeBetweenAndLongitudeBetween()` (map bounding box) |
+| `ReportRepository` | `findByReporterId()`, `findByStatus()`, `findByDepartmentId()`, `findByDepartmentIdAndStatus()`, `findByCategoryId()`, `findByCreatedAtBetween()`, `findByReportCode()`, `countByStatus()`, `countByDepartmentIdAndStatus()`, `findByStatusAndCreatedAtBefore()` (waiting-too-long alerts), `findByLatitudeBetweenAndLongitudeBetween()` (map bounding box), `findOpenCandidatesNear()` (`@Query` — category + non-terminal status + lat/lng bounding box, the pre-filter for `DuplicateDetectionService`'s Haversine pass) |
 | `ReportImageRepository` | `findByReportId()`, `findByReportIdAndImageType()` |
 | `ReportStatusHistoryRepository` | `findByReportIdOrderByChangedAtAsc()` |
 | `ReportCommentRepository` | `findByReportIdOrderByCreatedAtAsc()` |
+| `ReportConfirmationRepository` | `existsByReportIdAndCitizenId()` |
 | `FeedbackRepository` | `findByReportId()`, `existsByReportId()`, `findByCitizenId()` |
 | `NotificationRepository` | `findByRecipientIdOrderByCreatedAtDesc()`, `countByRecipientIdAndIsReadFalse()`, `findByRecipientIdAndIsReadFalse()` |
 | `PointTransactionRepository` | `findByUserIdOrderByCreatedAtDesc()`, `existsByUserIdAndReportIdAndReason()`, `sumPointsByUserId()` (`@Query`) |
@@ -318,8 +389,9 @@ Aggregate dashboard queries (issue volume by category, average resolution time, 
 | `ReportStatus` | `PENDING_APPROVAL`, `REJECTED`, `ASSIGNED`, `IN_PROGRESS`, `RESOLVED`, `CLOSED` |
 | `ReportPriority` | `LOW`, `NORMAL`, `HIGH`, `URGENT` |
 | `ImageType` | `REPORT_PHOTO`, `RESOLUTION_PHOTO` |
+| `AuditAction` | `USER_APPROVED`, `USER_REJECTED`, `USER_SUSPENDED`, `STAFF_CREATED`, `DEPARTMENT_CREATED`, `DEPARTMENT_UPDATED`, `DEPARTMENT_DEACTIVATED`, `CATEGORY_CREATED`, `CATEGORY_UPDATED`, `CATEGORY_DEACTIVATED`, `REPORT_APPROVED`, `REPORT_REJECTED`, `REPORT_STATUS_CHANGED`, `REPORT_ASSIGNED`, `REPORT_PRIORITY_CHANGED` |
 | `NotificationType` | `NEW_REPORT`, `URGENT_REPORT`, `REPORT_WAITING_TOO_LONG`, `DEPARTMENT_MENTION`, `STATUS_CHANGED`, `REPORT_APPROVED`, `REPORT_REJECTED`, `REPORT_COMPLETED`, `ACCOUNT_APPROVED`, `ACCOUNT_REJECTED` |
-| `PointReason` | `REPORT_APPROVED`, `REPORT_RESOLVED`, `FEEDBACK_GIVEN`, `REPORT_REJECTED` |
+| `PointReason` | `REPORT_APPROVED`, `REPORT_RESOLVED`, `FEEDBACK_GIVEN`, `REPORT_REJECTED`, `CONFIRMATION_GIVEN` |
 
 All enums are persisted with `@Enumerated(EnumType.STRING)` — never `ORDINAL`.
 
@@ -327,6 +399,6 @@ All enums are persisted with `@Enumerated(EnumType.STRING)` — never `ORDINAL`.
 
 1. Deleting a user is a **soft delete** (`is_active = false`) — historical reports must survive.
 2. Deleting a category or department is a soft delete (`is_active = false`) — existing reports keep their FK.
-3. `report_status_history` and `point_transactions` are append-only. No update or delete endpoints exist for them.
+3. `report_status_history`, `point_transactions` and `audit_logs` are append-only. No update or delete endpoints exist for them.
 4. Money-free schema — no decimal precision issues, but coordinates must stay `DECIMAL(10,7)` (≈1 cm precision) and never `FLOAT`.
 5. All timestamps are stored in UTC; the frontend formats to local time.

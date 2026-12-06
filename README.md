@@ -1,255 +1,296 @@
-# Community Issues Reporting System (CIRS)
+# Kinn Htout Backend
 
-A role-based civic issue reporting frontend that lets citizens report local infrastructure problems (potholes, streetlight outages, flooding) and tracks them through government staff review to resolution.
+A REST API backend for civic issue reporting and resolution, built for government staff to triage citizen-submitted reports (potholes, water leaks, streetlight outages) across departments with role-based access, workflow automation, and admin dashboards.
+
+**Course:** CST-4105 J2EE Keystone Project — University of Information Technology, Yangon.
 
 ## Overview
 
-**Problem:** Myanmar communities lack a structured way to report and track local infrastructure issues — citizens have no visibility into whether their complaints are being addressed.
+Citizens in Yangon currently report civic problems via phone calls or in-person visits, with no tracking or accountability. SCIRS provides a web-based system where citizens submit geotagged reports with photos, staff triage and resolve issues within their department, and administrators oversee the entire pipeline through dashboards and audit trails.
 
-**Solution:** A full-stack reporting platform with three distinct role interfaces — citizens submit reports via a mobile-first app with map integration and photo evidence; government staff manage, assign, and resolve reports through a desktop console; administrators oversee the entire pipeline with audit logging and account approval.
-
-**Why:** Built as a [TODO: university] CST-4105 J2EE Keystone Project (Section-C, Group-II, 2025–2026), aligned with UN SDG 11 (Sustainable Cities and Communities). Named "Kinn Htout" (meaning "caring for the community").
+This repository contains the **Spring Boot backend**. The frontend lives in a separate repository (`Community-Issue-Report-System-Frontend`).
 
 ## Key Features
 
-- **Three-role architecture** — Citizen (mobile-first), Government Staff (desktop console), Admin (full system oversight)
-- **Report submission** — Map pin placement, category selection, photo upload, anonymous submission option
-- **Interactive maps** — Leaflet with category-colored pins, marker clustering, live GPS tracking, and reverse geocoding (Nominatim)
-- **Report lifecycle** — Pending Approval → Assigned → In Progress → Resolved → Closed, with staff assignment and department routing
-- **Approval queues** — Admin approves citizen accounts, staff accounts, and reports before they enter the system
-- **Dashboard analytics** — Stat cards, bar charts, pie charts (Recharts) showing report volume, department workload, and category distribution
-- **Citizen engagement** — Leaderboard, point system, community support mechanism, and news campaigns
-- **Notifications** — Polling-based unread count with cross-component sync via custom events
-- **Client-side PDF export** — Full report summaries with embedded photos (jsPDF)
-- **Bilingual UI** — English and Myanmar (မြန်မာ) via a custom translation system
-- **Dark/light theme** — CSS variable-driven with system default preference
-- **Audit logging** — Full admin action history with filtering
+- **Report submission with duplicate detection** — citizens submit geotagged reports; the system checks for existing open reports within 100m using Haversine distance before persisting
+- **7-state workflow engine** — `PENDING_APPROVAL → ASSIGNED → IN_PROGRESS → RESOLVED → CLOSED` with rejection and re-open paths, enforced via a state machine map
+- **Role-based access control** — three roles (ADMIN, STAFF, CITIZEN) with method-level `@PreAuthorize` guards and department-scoped data visibility
+- **Audit trail** — every state-changing operation (approve, reject, status change, account review) writes an immutable `audit_logs` row, best-effort in a separate transaction
+- **Gamification leaderboard** — citizens earn points for approved reports (+10), resolutions (+20), feedback (+5), and confirmations (+3); idempotent scoring prevents double-awards
+- **Admin dashboard** — pending accounts, pending reports, total counts, department performance with resolution times and average ratings, 12-month time series
+- **Caffeine caching** — 5 named caches (categories, departments, leaderboard, public map, dept stats) with role-aware safety rules to prevent cross-user data leaks
+- **File storage** — pluggable `FileStorageService` interface with local and Supabase implementations, image validation, and type-tagged uploads (report vs. resolution photos)
+- **Email notifications** — async SendGrid integration for status changes, new reports, and account decisions (disabled by default)
 
 ## Tech Stack
 
 | Layer | Technology |
-|---|---|
-| Frontend | React 18, React Router 6, Vite 6 |
-| UI Components | shadcn/ui (Radix primitives), Tailwind CSS 3, Lucide icons |
-| Maps | Leaflet, react-leaflet, react-leaflet-cluster |
-| Charts | Recharts |
-| PDF | jsPDF |
-| HTTP | Axios with JWT interceptors |
-| Testing | Vitest, React Testing Library, jsdom |
-| Build | Vite with manual chunk splitting |
-| Deployment | Vercel (SPA rewrite) |
-| Language | JavaScript (ES modules) |
+|-------|-----------|
+| Runtime | Java 21, Spring Boot 3.3.4 |
+| Security | Spring Security, JWT (jjwt 0.12.6), BCrypt |
+| Database | PostgreSQL 15+ (hosted on Supabase), Spring Data JPA |
+| Caching | Caffeine (in-memory, Spring Cache abstraction) |
+| Testing | JUnit 5, Mockito, Spring Security Test, H2 (test DB) |
+| API Docs | Springdoc OpenAPI 2.6.0 (Swagger UI) |
+| Email | Spring Mail + SendGrid SMTP |
+| Build | Maven 3.9+ |
+| Deployment | Docker multi-stage build → Render (free tier) |
+| Design Docs | `context-kit/` — architecture, schema, API contract, coding standards |
 
 ## Architecture
 
-```
-┌─────────────────────────────────────────────────────┐
-│                    BrowserRouter                     │
-│                         │                            │
-│  ┌──────────┬──────────┬┴──────────┬──────────────┐ │
-│  │ Public   │ Citizen  │ Staff     │ Admin        │ │
-│  │ Routes   │ Routes   │ Routes    │ Routes       │ │
-│  │          │          │           │              │ │
-│  │ Landing  │ Mobile   │ Console   │ Console      │ │
-│  │ Login    │ Bottom   │ Sidebar + │ Sidebar +    │ │
-│  │ Signup   │ Tab Nav  │ Topbar    │ Topbar       │ │
-│  └──────────┴──────────┴───────────┴──────────────┘ │
-│                                                      │
-│  Providers: AuthProvider → ThemeProvider → Language   │
-│                                                      │
-│  Shared: apiClient (Axios) → Backend API             │
-│          ProtectedRoute (role guard)                  │
-└─────────────────────────────────────────────────────┘
-```
-
-**Request flow:**
+The backend follows a **package-by-feature** layered architecture. Every request passes through four layers in order:
 
 ```
-Component → Custom Hook → API Module → apiClient (Axios) → Backend /api/*
-                ↓
-          useState/useEffect
-          (loading, error, data states)
+Client (Postman / Frontend)
+    │
+    ▼
+Controller ── validates request, maps to DTOs, returns ResponseEntity
+    │
+    ▼
+Service ── business rules, state transitions, scoring, notifications
+    │
+    ▼
+Repository ── Spring Data JPA interfaces → PostgreSQL
 ```
 
-**Map flow:**
+Each feature module (`auth/`, `report/`, `user/`, `department/`, `category/`, `score/`, `notification/`, `dashboard/`, `audit/`, `feedback/`) contains its own controller, service, repository, entity, DTO, and mapper — keeping code for each concern co-located.
+
+Shared infrastructure (`common/`) provides security (JWT filter, `SecurityConfig`), configuration (CORS, async, caching, OpenAPI), file storage, email, and the global exception handler.
+
+### Report Workflow State Machine
 
 ```
-CitizenReportPage → useGeolocation → Browser GPS API
-                                    → useReverseGeocode → Nominatim API
-                 → LocationPicker → Leaflet Map → OpenStreetMap tiles
-                 → reportMapApi → Backend /api/reports/map
+                    ┌──────────────┐
+                    │   PENDING_   │──── reject ────┐
+                    │   APPROVAL   │                 │
+                    └──────┬───────┘                 ▼
+                           │ approve            ┌──────────┐
+                           ▼                    │ REJECTED  │
+                    ┌──────────────┐            └──────────┘
+                    │   ASSIGNED   │
+                    └──────┬───────┘
+                           │ start work
+                           ▼
+                    ┌──────────────┐
+                    │ IN_PROGRESS  │◄─── re-open ───┐
+                    └──────┬───────┘                │
+                           │ complete (+photo)      │
+                           ▼                        │
+                    ┌──────────────┐                │
+                    │   RESOLVED   │────────────────┘
+                    └──────┬───────┘
+                           │ close
+                           ▼
+                    ┌──────────────┐
+                    │   CLOSED     │
+                    └──────────────┘
 ```
+
+Every transition writes a `StatusHistory` row, fires a `Notification`, and triggers scoring where applicable.
+
+## How It Works
+
+### Report Submission Flow
+
+1. Citizen calls `POST /api/reports` with title, description, category, coordinates, and optional images
+2. `ReportService.submitReport()` runs duplicate detection — queries for open reports of the same category within a 100m bounding box, then applies Haversine filtering
+3. If duplicates are found, the API returns them without persisting; the citizen confirms a match or forces creation
+4. On creation, the report gets status `PENDING_APPROVAL`, a generated report code (e.g. `RPT-2026-0007`), and images are stored via `FileStorageService`
+5. Admins see pending reports on their dashboard; approving auto-routes to the category's department, calculates priority (severity weight + age), and awards +10 points
+6. Staff update status through the workflow; resolving requires at least one completion photo and awards +20 points
+7. Every transition writes audit history and notifies the reporter
+
+### Authentication Flow
+
+1. Citizens self-register via `POST /api/auth/register` → account status `PENDING`
+2. Admin approves via `PUT /api/users/{id}/approve` → status `APPROVED`
+3. Login returns a JWT containing `userId`, `email`, `role`, and `departmentId`
+4. `JwtAuthenticationFilter` extracts these into a `CurrentUser` object on every request
+5. `@PreAuthorize` annotations on controllers enforce role and department ownership
 
 ## Project Structure
 
 ```
-src/
-├── app/
-│   ├── App.jsx                    # Root: providers → router → routes
-│   ├── routes/                    # Role-based route groups
-│   │   ├── ProtectedRoute.jsx     # Auth + role guard
-│   │   ├── AdminRoutes.jsx        # /admin/* (lazy map)
-│   │   ├── StaffRoutes.jsx        # /staff/* (lazy map + departments)
-│   │   └── CitizenRoutes.jsx      # Mobile-first, lazy map
-│   └── providers/                 # Auth, Theme, Language contexts
-│
-├── features/
-│   ├── auth/                      # Login, signup, JWT session
-│   ├── landing/                   # Public landing page
-│   ├── settings/                  # Dark mode + language toggle
-│   ├── report-map/                # Shared map API + hook
-│   ├── console-reports/           # Reports list, detail, tabs
-│   ├── console-map/               # Full-screen admin/staff map
-│   ├── console-notifications/     # Shared notifications page
-│   ├── admin/                     # 8 sub-features (dashboard, approvals, ...)
-│   ├── staff/                     # 4 sub-features (dashboard, departments, ...)
-│   └── citizen/                   # 7 sub-features (home, map, report, ...)
-│
-├── components/
-│   ├── ui/                        # shadcn primitives (button, dialog, ...)
-│   ├── layout/                    # Sidebar, Topbar, MobileNav, shells
-│   ├── common/                    # StatusBadge, DataTable, charts, ...
-│   └── map/                       # Leaflet wrappers, custom divIcons
-│
-├── lib/
-│   ├── utils.js                   # cn() helper
-│   ├── constants.js               # Status/priority/category definitions
-│   ├── rbac.js                    # Role → permission map
-│   ├── assetUrl.js                # API-relative → absolute URL resolver
-│   ├── categoryIcons.js           # SVG glyph system for categories
-│   ├── reportPdf.js               # Client-side PDF generation
-│   └── notificationEvents.js      # Cross-hook notification sync
-│
-├── hooks/                         # useDebounce, useGeolocation, useNotifications, ...
-├── services/                      # apiClient (Axios), notificationsApi
-├── store/                         # [Reserved for future cross-feature state]
-└── test/setup.js                  # Vitest + jest-dom
+backend/
+├── pom.xml
+├── Dockerfile
+├── src/main/java/com/uit/scirs/
+│   ├── ScirsApplication.java
+│   ├── auth/          # login, register, JWT generation
+│   ├── user/          # CRUD, approve/reject/suspend, staff creation
+│   ├── report/        # submission, workflow, assignment, comments, map, public feed
+│   ├── department/    # CRUD with soft delete
+│   ├── category/      # CRUD, must belong to active department
+│   ├── feedback/      # post-resolution citizen feedback
+│   ├── notification/  # 10 notification types, email integration
+│   ├── score/         # point transactions, leaderboard
+│   ├── dashboard/     # admin + staff aggregates, monthly series
+│   ├── audit/         # immutable audit trail
+│   └── common/
+│       ├── security/  # JWT, SecurityConfig, JwtAuthenticationFilter
+│       ├── config/    # CORS, async, caching, data seeders, OpenAPI
+│       ├── exception/ # global handler, custom exceptions
+│       ├── integration/ # file storage (local + Supabase), email
+│       └── util/      # report code generator
+├── src/test/java/com/uit/scirs/  # 26 test files
+└── src/test/resources/application-test.properties
 ```
 
 ## Getting Started
 
 ### Prerequisites
 
-- Node.js 18+
-- npm 9+
-- A running backend API at `http://localhost:8080/api` (see [TODO: link to backend repo])
+| Tool | Version |
+|------|---------|
+| JDK | 21 |
+| Maven | 3.9+ |
+| PostgreSQL | 15+ (or a Supabase instance) |
 
 ### Installation
 
 ```bash
-git clone [TODO: repo URL]
-cd Community-Issue-Report-System-Frontend
-npm install
+git clone https://github.com/[your-username]/Community-Issues-Reporting-System.git
+cd Community-Issues-Reporting-System/backend
+mvn dependency:go-offline   # fetch all dependencies
 ```
 
 ### Environment Variables
 
-Create a `.env` file in the project root:
+Create `backend/.env` (auto-loaded by Spring, git-ignored):
 
-```env
-# Backend API base URL
-VITE_API_BASE_URL=http://localhost:8080/api
+```properties
+# Database
+SPRING_DATASOURCE_URL=jdbc:postgresql://localhost:5432/scirs_db
+SPRING_DATASOURCE_USERNAME=postgres
+SPRING_DATASOURCE_PASSWORD=postgres
+
+# JWT (generate with: openssl rand -base64 64)
+JWT_SECRET=<base64-encoded-secret>
+JWT_EXPIRATION=86400000
+
+# Storage: "local" or "supabase"
+STORAGE_PROVIDER=local
+# SUPABASE_URL=           # required if using supabase
+# SUPABASE_SERVICE_KEY=   # required if using supabase
+
+# CORS (comma-separated origins)
+CORS_ALLOWED_ORIGINS=http://localhost:5173
+
+# Email (optional, off by default)
+MAIL_ENABLED=false
+# SENDGRID_API_KEY=
+
+# Seeded admin
+ADMIN_EMAIL=admin@scirs.gov
+ADMIN_PASSWORD=Admin@12345
 ```
 
 ### Run Locally
 
 ```bash
-npm run dev        # Start dev server (Vite)
-npm run build      # Production build
-npm run preview    # Preview production build
-npm run test       # Run tests once
-npm run test:watch # Run tests in watch mode
-npm run lint       # ESLint
+cd backend
+./mvnw spring-boot:run          # API on :8080
+./mvnw test                     # run all 26 test files
 ```
 
-## API Endpoints
+Seed demo data (9 citizens, 6 staff, 30 reports) for one run:
 
-The frontend consumes a REST API. Key endpoints:
+```bash
+SEED_MOCK_DATA=true ./mvnw spring-boot:run
+# then restart normally — the flag only needs to be true once
+```
 
-| Method | Endpoint | Purpose |
-|---|---|---|
-| POST | `/api/auth/login` | Authenticate citizen/staff/admin |
-| POST | `/api/auth/register` | Citizen self-registration |
-| GET | `/api/auth/me` | Rehydrate session from stored token |
-| GET | `/api/reports/map/public` | Public map pins (citizen-visible) |
-| GET | `/api/reports/map` | All map pins (staff/admin) |
-| GET | `/api/categories` | Active report categories |
-| GET | `/api/notifications` | Current user's notifications |
-| GET | `/api/notifications/unread-count` | Polling badge count |
-| PATCH | `/api/notifications/read-all` | Mark all notifications read |
+### Docker
 
-Full API documentation: [TODO: link to backend API docs]
+```bash
+cd backend
+docker build -t scirs .
+docker run -p 8080:8080 --env-file .env scirs
+```
+
+## API
+
+Interactive Swagger UI at `/swagger-ui/index.html` (no auth required). Raw spec at `/v3/api-docs`.
+
+A Postman collection is available at `docs/postman/SCIRS.postman_collection.json`.
+
+### Core Endpoints
+
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| `POST` | `/api/auth/register` | Public | Citizen self-registration |
+| `POST` | `/api/auth/login` | Public | Returns JWT |
+| `GET` | `/api/auth/me` | Any | Current user profile |
+| `POST` | `/api/reports` | Citizen | Submit report with images |
+| `GET` | `/api/reports` | Admin/Staff | Paginated, filterable report list |
+| `GET` | `/api/reports/{id}` | Owner/Admin/Staff | Single report detail |
+| `PUT` | `/api/reports/{id}/approve` | Admin | Approve + auto-route to department |
+| `PUT` | `/api/reports/{id}/reject` | Admin | Reject with reason |
+| `PUT` | `/api/reports/{id}/status` | Staff | Change status (state machine enforced) |
+| `PUT` | `/api/reports/{id}/completion-photos` | Staff | Upload resolution photos |
+| `GET` | `/api/reports/map/pins` | Any | Geotagged map data |
+| `GET` | `/api/reports/public/feed` | Public | Active reports (citizen-visible) |
+| `GET` | `/api/leaderboard` | Any | Top citizens by score |
+| `GET` | `/api/dashboard/admin` | Admin | Pending accounts, pending reports, totals |
+| `GET` | `/api/dashboard/staff` | Staff | Department-scoped stats + monthly series |
+| `GET` | `/api/dashboard/departments` | Admin/Staff | Cross-department performance |
+| `GET` | `/api/audit-logs` | Admin | Searchable audit trail |
+| `GET` | `/api/notifications` | Any | User notifications |
+| `PUT` | `/api/users/{id}/approve` | Admin | Approve citizen account |
 
 ## Testing
 
+26 test files covering unit and integration layers:
+
+- **Unit tests** — Mockito-based service tests for auth, reports, workflow, scoring, notifications, dashboard, audit, feedback, priority, and duplicate detection
+- **Integration tests** — `@SpringBootTest` with MockMvc for controllers (auth, user, department, category, reports, dashboard), using H2 in-memory database
+- **Cache integration** — `CacheConfigIntegrationTest` verifies Caffeine cache wiring
+
+Tests run against H2 with `application-test.properties` (no external dependencies required).
+
 ```bash
-npm run test       # Single run
-npm run test:watch # Watch mode
+cd backend
+./mvnw test                              # all tests
+./mvnw test -Dtest=ReportWorkflowServiceTest  # single class
 ```
-
-Test files are colocated with source using the `*.test.{js,jsx}` convention.
-
-**Coverage:**
-
-| Area | Tests |
-|---|---|
-| `AuthProvider` | Session rehydration, login/logout, token lifecycle, error handling |
-| `ProtectedRoute` | Auth guard, role-based redirect |
-| `apiClient` | Token attachment, 401 auto-clear |
-| `authApi` | Endpoint contract (URL, method, payload shape) |
-| `LoginForm` | Submit flow, error display, signup link |
-| `SignupForm` | Registration flow, field validation, redirect |
-| `assetUrl` | Relative/absolute URL resolution |
-| `citizenReportApi` | API contract |
-| `useCityReports` | Data fetching |
-| `useCommunitySupport` | Support toggle, daily limit, optimistic updates |
 
 ## Engineering Highlights
 
-**1. Feature-Self-Contained Architecture**
-Each feature (`admin-dashboard/`, `citizen-report/`, etc.) owns its components, hooks, API module, and barrel export. Cross-feature imports are forbidden — features communicate through shared hooks (`useNotifications`) or the API layer, not component imports.
+1. **State machine with guard conditions** — `ReportWorkflowService` defines allowed transitions as a `Map<Status, Set<Status>>` and enforces them atomically; the resolver path requires a completion photo to exist before allowing `IN_PROGRESS → RESOLVED`
 
-**2. Role-Based Route Guarding**
-`ProtectedRoute` checks authentication + role membership and redirects to the correct role home on mismatch — preventing a staff user from accessing citizen-only routes (and vice versa) without hardcoded fallback paths that could cause redirect loops.
+2. **Haversine duplicate detection without PostGIS** — bounding-box pre-filter in SQL, precise Haversine distance in Java; returns up to 5 candidates within 100m, presented to the citizen before report creation
 
-**3. Lazy Loading with Manual Chunk Splitting**
-Map components (`Leaflet`, `react-leaflet-cluster`) and chart libraries (`Recharts`) are lazy-loaded and split into dedicated chunks via Vite's `manualChunks`. Pages that don't use maps never download the Leaflet bundle.
+3. **Idempotent scoring** — `ScoreService.award()` checks a `(user, report, reason)` unique constraint before writing; re-approving or re-resolving the same report never double-awards points
 
-**4. Custom SVG Category Icon System**
-14 hand-crafted SVG glyphs are matched by category name (exact match → keyword fallback → icon key fallback), cached as stable React components, and rendered both inline and as Leaflet `divIcon` HTML strings — so categories are identifiable by shape, not just color.
+4. **Cache safety rules** — five Caffeine caches with explicit policies: never cache user-scoped data (prevents cross-user leaks), never cache single-report reads (citizens track status in near-real-time), only aggregate/reference data is cached
 
-**5. Cross-Hook Notification Sync**
-A lightweight `CustomEvent` bridge lets the notification list (which owns read-state mutations) and the nav badge (which polls independently at 60s) update each other immediately on mark-read, without shared state.
+5. **Best-effort audit trail** — `AuditService.record()` writes in a separate `REQUIRES_NEW` transaction and swallows failures, so audit logging can never break the business operation it records
 
-**6. Asset URL Resolution**
-Report photos are stored as server-relative paths (`/uploads/reports/<uuid>.png`). The `assetUrl()` utility detects the backend origin from `VITE_API_BASE_URL` and prepends it, so the Vite dev server (different port) can load files served by the Java backend.
+6. **Multi-stage Docker build** — Maven compilation in `maven:3.9-eclipse-temurin-21`, runtime in `eclipse-temurin:21-jre-alpine` with non-root user; dependencies cached in a separate layer for faster rebuilds
 
 ## Challenges & Technical Decisions
 
-**Problem:** Leaflet's default marker icons break under Vite due to how it resolves image asset paths.
-**Decision:** All map pins use `L.divIcon` with inline SVG instead of `L.Icon.Default`.
-**Why:** Eliminates the classic "marker image 404" bug entirely rather than patching it with path configuration.
+**Package-by-feature vs. package-by-layer**
+The codebase groups code by domain feature (`report/`, `auth/`, `score/`) rather than by technical layer (`controllers/`, `services/`). This keeps related code co-located — the report workflow, its DTOs, entities, and repository all live under `report/` — at the cost of some cross-feature imports. Chosen because it scales better as features grow and makes it clear where new code belongs.
 
-**Problem:** Citizens need to report issues even when GPS permission is denied.
-**Decision:** A draggable/click-to-place map pin serves as the primary location picker, with GPS as an enhancement.
-**Why:** Government phone screens and slow connections make permission prompts unreliable — the fallback must be fully functional.
+**Caffeine over Redis**
+In-memory caching was chosen over Redis because the deployment is single-node on Render's free tier. Caffeine avoids the operational complexity of running a separate Redis instance. The trade-off is documented: caches are per-instance state and would need replacement if the app scales to multiple instances.
 
-**Problem:** The notification badge and notification list are rendered in different components with different fetch cycles.
-**Decision:** `CustomEvent`-based sync (`NOTIFICATIONS_READ_EVENT`) with a 60s polling fallback.
-**Why:** Avoids lifting notification state to a global store when it's only needed in two places, while still providing instant UI feedback.
+**Separate transaction for audit writes**
+`AuditService.record()` runs in `REQUIRES_NEW` so a failed audit write (disk full, transient DB error) doesn't roll back the business operation. This is a deliberate reliability trade-off: the audit trail may occasionally miss a row, but business operations are never blocked by audit infrastructure.
 
-**Problem:** Category icons from the backend don't always match the icon key names in the frontend.
-**Decision:** A 40+ entry alias map normalizes free-text/icon names to known keys, with a name-based glyph system as the primary path.
-**Why:** Backend categories are user-created (admin CRUD) with unpredictable naming — the frontend must handle any string gracefully.
+**H2 test database**
+Tests run against H2 in PostgreSQL compatibility mode rather than a real PostgreSQL instance. This keeps the test suite fast and dependency-free, but means some PostgreSQL-specific behaviors (JSON functions, array types) can't be tested in CI. The trade-off is acceptable for a project of this scope.
 
 ## Future Improvements
 
-1. **Server-side notification push** — Replace the 60s polling badge with WebSocket/SSE for real-time updates
-2. **Offline support** — Service worker for the citizen app (reports queue locally, sync on reconnect)
-3. **Pagination** — Replace the current full-list fetches with cursor-based pagination on report tables
-4. **Map clustering tuning** — Optimize `maxClusterRadius` and spiderfy behavior for high-density urban areas
-5. **E2E tests** — Add Playwright tests for the critical citizen flow (signup → report → track)
+- **Wire duplicate count into priority scoring** — `PriorityService` already accepts a `duplicateCount` parameter but it's currently hardcoded to 0; connecting it to `DuplicateDetectionService` results would auto-escalate frequently-reported locations
+- **Supabase storage integration** — the `FileStorageService` interface has a `SupabaseStorageService` but it needs the Supabase Storage API wiring completed
+- **Frontend rebuild** — the React frontend was removed from this repo and needs to be rebuilt in the separate frontend repository
+- **Pagination for report list and audit logs** — the repository layer supports it via `Pageable`, but some endpoints return full lists; adding cursor-based pagination would improve performance at scale
+- **PostgreSQL migration scripts** — currently using `spring.jpa.hibernate.ddl-auto=update`; generating Flyway or Liquibase scripts would make schema changes safer in production
 
 ## License
 
-[TODO: Add license]
+This project has no license file. All rights reserved by the development team.

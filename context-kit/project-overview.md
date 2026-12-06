@@ -59,7 +59,7 @@ SCIRS is a centralized, web-based platform that demonstrates core Java Enterpris
 
 ### Citizen (mobile-focused)
 - **Home** — personal summary: own recent reports, own score, quick "Report" action
-- **Map** — all approved reports as pins, filterable (All, Electricity, Roads/Buildings, Water, Sanitation, Parks)
+- **Map** — all approved reports as pins, filterable (All, Roads & Bridges, Buildings, Water & Sanitation, Drainage Management, Urban Environmental Conservation & Cleansing, Playgrounds/Parks & Gardens, YESC)
 - **Leaderboard** — citizens ranked by score points
 - **My Score** — own point total and point history
 - **Report** — submit new report: GPS location, category, problem statement (pick an option or type it in), image, upload button; plus own report history with date/time
@@ -69,7 +69,7 @@ SCIRS is a centralized, web-based platform that demonstrates core Java Enterpris
 - **Dashboard** — map, total reports, total resolved, total remaining, total new reports, monthly graphs per department, recent reports table (5–10 rows)
 - **Reports** — all reports, filter by status/type, search box, per-row "view details", assign to department, change status, add comments for the department, upload completion photos
 - **Map View** — full-screen, full filter set (category/status), clustering of nearby reports
-- **Departments** — Electricity, Roads, Water, Sanitation, Parks, Buildings; workload per department (bar/pie charts) and performance statistics
+- **Departments** — Roads & Bridges, Buildings, Water & Sanitation, Drainage Management, Urban Environmental Conservation & Cleansing, Playgrounds/Parks & Gardens, YESC; workload per department (bar/pie charts) and performance statistics
 - **Settings** — user management, roles and permissions, categories, departments, profile
 - **Notifications** — new reports, urgent reports, reports waiting too long, department mentions, completed reports
 
@@ -130,9 +130,10 @@ Points are awarded automatically through `PointTransaction` rows so the leaderbo
 | Event | Points | Reason enum |
 |-------|--------|-------------|
 | Report approved by admin | +10 | `REPORT_APPROVED` |
-| Report resolved by staff | +20 | `REPORT_RESOLVED` |
+| Report resolved by staff | +25 | `REPORT_RESOLVED` |
 | Feedback submitted after resolution | +5 | `FEEDBACK_GIVEN` |
 | Report denied as invalid/spam | −5 | `REPORT_REJECTED` |
+| Citizen confirms an existing report is the same issue ("me too") | +3 | `CONFIRMATION_GIVEN` |
 
 Leaderboard = sum of point transactions per citizen, ranked descending, ties broken by earliest join date. A citizen's total is cached on `users.score_points` and recalculated on every point transaction.
 
@@ -152,7 +153,7 @@ Leaderboard = sum of point transactions per citizen, ranked descending, ties bro
 Do not build these. If asked, flag them as out of scope and point here.
 
 - Native mobile app (the citizen UI is a **mobile-responsive web app**, not a native app)
-- AI features: automatic image classification, duplicate-issue detection, chatbot assistance
+- AI features: automatic image classification, chatbot assistance, and specifically *AI-based* duplicate-issue detection (image similarity, NLP text matching, etc.) — the pure geometric proximity check in `DuplicateDetectionService` (same category + within 100m, see Decision D20) is not this and is in scope
 - Payment or fine-processing subsystems
 - SMS notifications — **email and in-app notifications only** in this phase
 
@@ -192,3 +193,11 @@ Conflicts between source documents and how they were resolved. Append new decisi
 | D6 | Leaderboard is backed by an immutable `point_transactions` ledger, with a cached total on `users` | Auditable, reconstructable, and demo-friendly. |
 | D7 | `User.departmentId` is a plain FK column (not a `@ManyToOne`) until Phase 2 builds the `Department` entity | Can't compile a relation against a type that doesn't exist yet; convert once it does. |
 | D8 | Login failure on a non-`APPROVED` account returns 403 (`AccountNotApprovedException`), overriding `code-standards.md`'s generic example that maps that exception to 400 | `api-standards.md`'s Auth Endpoints section explicitly documents 403 for `PENDING`/`REJECTED`/`SUSPENDED` on login; that's the more specific, authoritative source for this endpoint. |
+| D9 | `POST /api/reports` (create-report only) was built before Phase 3 (user approval queue/staff creation) was started | A session task explicitly scoped work to this one endpoint. It only depends on the `User.accountStatus` field from Phase 1, not on any Phase 3 endpoint. Phase 3 remains required before Phase 4 is considered complete — see `progress-tracker.md` § Decisions for the full rationale. |
+| D10 | `Report`/`ReportImage` were modelled with their full `database-schema.md` column set (including Phase-5-flavoured columns like `assignedStaffId`, `approvedAt`, `resolvedAt`) even though only report creation is implemented so far | The schema doc is the source of truth for the table shape; building a partial entity now would force a breaking rewrite once Phase 5 (workflow) starts. No workflow *logic* was added — only nullable, unused-for-now columns. |
+| D11 | Phase 7 (Notifications, Feedback, Gamification) was built on a deliberately minimal slice of Phase 3 and Phase 5, not those phases in full, and `/frontend` was scaffolded from scratch with only the routes needed to reach the Phase 7 UI | Explicit user override of `build-plan.md`'s sequencing rule for this session, scoped to exactly what Phase 7's triggers depend on (account approval so users exist; approve/reject/status-change/history so a report can reach `RESOLVED`). Reassignment, priority, comments, registration, report submission, the map, and the full consoles remain for their own phases — see `progress-tracker.md` § Decisions for the itemised breakdown. |
+| D12 | `ScoreService.award(user, reason, report)` has no `points` parameter — the reason→points mapping lives in one place inside `ScoreService`, not at each call site | Matches `testing-standards.md`'s own `ReportWorkflowServiceTest` example signature, and removes the risk of a call site passing the wrong point literal for a given `PointReason`. |
+| D13 | D4's Supabase Storage fallback is now actually implemented (`SupabaseStorageService`, selected via `app.storage.provider=supabase`) rather than only documented as a future path | Needed for a real deploy — Render's free-plan container disk is ephemeral, so `LocalStorageService` alone loses every uploaded report photo on redeploy/restart. See `progress-tracker.md` § Decisions (2026-09-04) for implementation details. |
+| D19 | Priority is calculated automatically by `PriorityService` (category severity + duplicate count + report age) at approval time, replacing the static `NORMAL` default | Demonstrates real business-rule logic for the Technical Implementation and Requirements Analysis rubric criteria. The existing manual `PATCH /api/reports/{id}/priority` endpoint is kept, not removed — it now serves as a post-approval override (e.g. a duplicate surfaced later) rather than the sole way priority is ever set. |
+| D20 | Proximity-based duplicate detection (100m + same category + non-terminal status) with citizen confirmation is in scope | Problem #6 of the problem statement requires it. Geometric proximity matching (bounding box + Haversine distance in Java, no PostGIS) is a spatial query, not an AI feature, so it does not conflict with the Out of Scope exclusion of AI duplicate detection. (Numbered D20, not D13 as originally drafted — D13 was already taken by the Supabase Storage decision; see `progress-tracker.md` § Decisions for the full implementation writeup.) |
+| D21 | Departments were renamed to real YCDC-aligned names with the "Engineering Department" grouping dropped (`Roads & Bridges Department`, `Buildings Department`, `Water & Sanitation Department`, `Drainage Management Department` (new), `Urban Environmental Conservation & Cleansing Department`, `Playgrounds, Parks & Gardens Department`, `Yangon Electricity Supply Corporation (YESC)`), and categories expanded from 6 to 14 (two per department) | User asked for a realistic, non-placeholder taxonomy for the graded demo. Renamed in place via a `legacyName` field on the seed record (not a delete + re-insert), so a database already seeded with the old 6 names keeps its `department_id`/`category_id` foreign keys on existing reports, staff, and history. See `progress-tracker.md` § Decisions (2026-09-09) for the full implementation writeup, including which demo reports were rewritten to cover the new categories. |

@@ -1,26 +1,25 @@
-# dependencies
-node_modules
+# Default ignored files
+/shelf/
+/workspace.xml
+# Ignored default folder with query files
+/queries/
+# Datasource local storage ignored files
+/dataSources/
+/dataSources.local.xml
+# Editor-based HTTP Client requests
+/httpRequests/
+/.idea
+/.github
+# ---- Backend (Spring Boot) ----
+backend/target/
+backend/uploads/
+backend/data/
+backend/.env
+backend/src/main/resources/application-local.properties
 
-# build output
-dist
-dist-ssr
-
-# env
-.env
-.env.local
-
-# logs
-*.log
-npm-debug.log*
-
-# editor
-.vscode/*
-!.vscode/extensions.json
-.idea
-*.suo
-*.ntvs*
-*.njsproj
-*.sln
-*.sw?
-
-.DS_Store
+# ---- Frontend (Vite + React) ----
+frontend/node_modules/
+frontend/dist/
+frontend/.env
+frontend/.env.local
+frontend/*.tsbuildinfo
