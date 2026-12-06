@@ -1,0 +1,422 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer utilities {
+  /* Keep a scroll container scrollable but hide its scrollbar (horizontal
+     chip rows, etc.). */
+  .scrollbar-none {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+  .scrollbar-none::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+/*
+ * Kinn Htout theme.
+ *
+ * :root is the light palette; .dark carries the Supabase-style dark
+ * architecture adapted to the brand primary #237FEA (context-kit/THEME_SPEC.md).
+ * The app opens in dark (ThemeProvider defaultTheme="dark"); the Settings page
+ * flips the `.dark` class on <html> via useTheme().
+ *
+ * Dark depth comes from layered near-black surfaces + thin borders, not shadow:
+ *   #0f0f0f  inset / control backdrop   (--surface-muted, table headers, inputs)
+ *   #171717  page canvas                (--background)
+ *   #1c1c1c  panel / card               (--card, --popover, --surface)
+ *   #242424  interactive / hover surface
+ *   #2e2e2e  default border             (--border, --console-border)
+ *   #393939  interactive / focus border (--input)
+ */
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 222.2 47.4% 11.2%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 222.2 47.4% 11.2%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 222.2 47.4% 11.2%;
+
+    --primary: 212.3 82.6% 52.7%;
+    --primary-foreground: 210 40% 98%;
+
+    --secondary: 210 40% 96.1%;
+    --secondary-foreground: 222.2 47.4% 11.2%;
+
+    --muted: 210 40% 96.1%;
+    --muted-foreground: 215.4 16.3% 46.9%;
+
+    --accent: 210 40% 96.1%;
+    --accent-foreground: 222.2 47.4% 11.2%;
+
+    /* System accent (#FF7E54) — reserved for sparing, high-emphasis highlights
+       (the citizen app's raised Report FAB and its kin), not general UI. */
+    --highlight: 14.7 100% 66.5%;
+    --highlight-foreground: 222.2 47.4% 11.2%;
+
+    --destructive: 0 84.2% 60.2%;
+    --destructive-foreground: 210 40% 98%;
+
+    --border: 220 13% 91%;
+    --input: 214.3 31.8% 91.4%;
+    --ring: 212.3 82.6% 52.7%;
+
+    --radius: 0.625rem;
+
+    /* Typography stacks (THEME_SPEC §1) */
+    --font-sans: "Stack Sans Text", -apple-system, BlinkMacSystemFont, "Segoe UI",
+      "Inter", Roboto, "Helvetica Neue", Arial, sans-serif;
+    --font-mono: "Source Code Pro", Menlo, Monaco, Consolas, "Liberation Mono",
+      monospace;
+
+    /* Console shell tokens for admin and staff desktop UI */
+    --brand: #237fea;
+    --brand-hover: #1367c8;
+    --surface: #ffffff;
+    --surface-muted: #f4f5f7;
+    --console-border: #e2e4ea;
+    --ink: #0f172a;
+    --ink-muted: #64748b;
+    --ink-on-brand: #ffffff;
+    --nav-active-bg: #deecfc;
+
+    --status-pending: #b45309;
+    --status-pending-bg: #fef3c7;
+    --status-assigned: #1d4ed8;
+    --status-assigned-bg: #dbeafe;
+    --status-progress: #4338ca;
+    --status-progress-bg: #e0e7ff;
+    --status-resolved: #15803d;
+    --status-resolved-bg: #dcfce7;
+    --status-closed: #475569;
+    --status-closed-bg: #f1f5f9;
+    --status-rejected: #b91c1c;
+    --status-rejected-bg: #fee2e2;
+
+    /* Opaque toast fills (light mode = the same solid pastels). */
+    --toast-success-bg: #dcfce7;
+    --toast-info-bg: #dbeafe;
+    --toast-warning-bg: #fef3c7;
+    --toast-error-bg: #fee2e2;
+  }
+
+  .dark {
+    --background: 0 0% 9%;
+    --foreground: 210 40% 96.1%;
+
+    --card: 0 0% 11%;
+    --card-foreground: 210 40% 96.1%;
+
+    --popover: 0 0% 11%;
+    --popover-foreground: 210 40% 96.1%;
+
+    --primary: 212.3 82.6% 52.7%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 0 0% 14%;
+    --secondary-foreground: 210 40% 96.1%;
+
+    --muted: 0 0% 14%;
+    --muted-foreground: 215.4 20.2% 65.1%;
+
+    --accent: 0 0% 15%;
+    --accent-foreground: 210 40% 96.1%;
+
+    --highlight: 14.7 100% 66.5%;
+    --highlight-foreground: 0 0% 100%;
+
+    /* Destructive / high priority — Radix Tomato */
+    --destructive: 358 70% 59%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 0 0% 18%;
+    --input: 0 0% 22%;
+    --ring: 212.3 82.6% 52.7%;
+
+    --brand: #237fea;
+    --brand-hover: #1a6cd1;
+    --surface: #1c1c1c;
+    --surface-muted: #171717;
+    --console-border: #2e2e2e;
+    --ink: #f1f5f9;
+    --ink-muted: #94a3b8;
+    --ink-on-brand: #ffffff;
+    --nav-active-bg: rgba(35, 127, 234, 0.12);
+
+    /* Status tokens — bright foreground on a low-alpha wash (THEME_SPEC §2) */
+    --status-pending: #fbbf77;
+    --status-pending-bg: rgba(245, 166, 35, 0.12);
+    --status-assigned: #7cb0f5;
+    --status-assigned-bg: rgba(35, 127, 234, 0.12);
+    --status-progress: #a5b4fc;
+    --status-progress-bg: rgba(99, 102, 241, 0.14);
+    --status-resolved: #6ee7b7;
+    --status-resolved-bg: rgba(16, 185, 129, 0.13);
+    --status-closed: #b4b4b4;
+    --status-closed-bg: rgba(255, 255, 255, 0.06);
+    --status-rejected: #f2686b;
+    --status-rejected-bg: rgba(229, 72, 77, 0.12);
+
+    /* Opaque toast fills — solid dark tints so a floating toast never shows
+       the feed through it (the status-*-bg washes above are translucent). */
+    --toast-success-bg: #17271e;
+    --toast-info-bg: #16233a;
+    --toast-warning-bg: #2b2216;
+    --toast-error-bg: #33191b;
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    color-scheme: light;
+  }
+
+  html.dark {
+    color-scheme: dark;
+  }
+
+  body {
+    @apply bg-background font-sans text-foreground;
+    font-size: 1rem;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  /* Weight restraint (THEME_SPEC §1): hierarchy through size / spacing, not
+     heavy weights. Headings settle at 500; anything that opts into 700 in a
+     component still wins via the cascade. */
+  h1,
+  h2,
+  h3,
+  h4,
+  h5,
+  h6 {
+    font-weight: 600;
+    letter-spacing: -0.02em;
+  }
+
+  /* Suppress the browser's own password reveal/clear icon (Edge/Chromium on
+     Windows) — PasswordInput already renders one show/hide eye toggle, and
+     the native one renders on top of it once text is entered. */
+  input[type="password"]::-ms-reveal,
+  input[type="password"]::-ms-clear {
+    display: none;
+  }
+
+  html[data-language="my"] body {
+    font-family: "Noto Sans Myanmar", var(--font-sans);
+  }
+
+  body.language-transition {
+    animation: language-fade 180ms ease-out;
+  }
+
+  @keyframes language-fade {
+    0% { opacity: 0.72; }
+    100% { opacity: 1; }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    body.language-transition { animation: none; }
+  }
+}
+
+/* Toast card close button styling matching modern card UI */
+[data-sonner-toast] [data-close-button] {
+  top: 14px !important;
+  right: 14px !important;
+  left: unset !important;
+  transform: none !important;
+  border: none !important;
+  background: transparent !important;
+  color: #9ca3af !important;
+  opacity: 0.8 !important;
+  transition: opacity 150ms ease, color 150ms ease !important;
+}
+
+[data-sonner-toast] [data-close-button]:hover {
+  background: transparent !important;
+  color: #4b5563 !important;
+  opacity: 1 !important;
+}
+
+.dark [data-sonner-toast] [data-close-button] {
+  color: #71717a !important;
+}
+
+.dark [data-sonner-toast] [data-close-button]:hover {
+  color: #e4e4e7 !important;
+  opacity: 1 !important;
+}
+
+/* Dark OpenStreetMap Tiles: transforms standard OSM into a sleek, keyless dark map */
+.osm-dark-tiles .leaflet-tile {
+  filter: brightness(0.68) invert(100%) hue-rotate(180deg) contrast(115%) !important;
+}
+
+.osm-dark-labels .leaflet-tile {
+  filter: brightness(1.05) !important;
+}
+
+/* Styled Leaflet Zoom Controls */
+.leaflet-bar {
+  border-radius: 0.5rem !important;
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.1) !important;
+  border: 1px solid hsl(var(--border)) !important;
+  overflow: hidden !important;
+}
+
+.leaflet-bar a {
+  width: 34px !important;
+  height: 34px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  background-color: hsl(var(--card)) !important;
+  color: hsl(var(--foreground)) !important;
+  border-bottom: 1px solid hsl(var(--border)) !important;
+  transition: background-color 150ms ease, color 150ms ease !important;
+}
+
+.leaflet-bar a:hover {
+  background-color: hsl(var(--muted)) !important;
+  color: hsl(var(--foreground)) !important;
+}
+
+.leaflet-bar a:last-child {
+  border-bottom: none !important;
+}
+
+/* Custom Modern Map Pin Hover Tooltip */
+.leaflet-tooltip.report-pin-tooltip {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 0 !important;
+  white-space: normal !important;
+  pointer-events: none !important;
+  border-radius: 0 !important;
+  z-index: 1000 !important;
+}
+
+.leaflet-tooltip.report-pin-tooltip::before {
+  display: none !important;
+}
+
+/* Wavy Sonar Ripple Animation for SLA Breached Map Nodes */
+@keyframes sla-breached-wave {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.95;
+  }
+  60% {
+    opacity: 0.4;
+  }
+  100% {
+    transform: scale(2.6);
+    opacity: 0;
+  }
+}
+
+.sla-breached-marker {
+  overflow: visible !important;
+}
+
+.sla-breached-wave-1 {
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  background: rgba(239, 68, 68, 0.45);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.7);
+  animation: sla-breached-wave 2.2s cubic-bezier(0.15, 0.6, 0.4, 1) infinite;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sla-breached-wave-2 {
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  background: rgba(239, 68, 68, 0.3);
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.5);
+  animation: sla-breached-wave 2.2s cubic-bezier(0.15, 0.6, 0.4, 1) infinite;
+  animation-delay: 1.1s;
+  pointer-events: none;
+  z-index: 1;
+}
+
+/* Red Wavy Sonar Motion Circle for Urgent Report Map Nodes */
+@keyframes urgent-wave-expand {
+  0% {
+    transform: scale(0.9);
+    opacity: 0.95;
+    box-shadow: 0 0 0 1.5px rgba(239, 68, 68, 0.9), 0 0 8px rgba(239, 68, 68, 0.6);
+  }
+  50% {
+    opacity: 0.55;
+    box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.6), 0 0 14px rgba(239, 68, 68, 0.35);
+  }
+  100% {
+    transform: scale(3.2);
+    opacity: 0;
+    box-shadow: 0 0 0 2.5px rgba(239, 68, 68, 0), 0 0 20px rgba(239, 68, 68, 0);
+  }
+}
+
+@keyframes urgent-center-glow {
+  0% {
+    box-shadow: 0 0 0 2.5px #ef4444, 0 0 6px rgba(239, 68, 68, 0.6), 0 1px 3px rgba(0,0,0,0.4);
+  }
+  50% {
+    box-shadow: 0 0 0 3.5px #dc2626, 0 0 14px rgba(239, 68, 68, 0.85), 0 1px 4px rgba(0,0,0,0.5);
+  }
+  100% {
+    box-shadow: 0 0 0 2.5px #ef4444, 0 0 6px rgba(239, 68, 68, 0.6), 0 1px 3px rgba(0,0,0,0.4);
+  }
+}
+
+.urgent-marker-container {
+  overflow: visible !important;
+}
+
+.leaflet-marker-icon.urgent-marker-container {
+  overflow: visible !important;
+}
+
+.urgent-sonar-wave {
+  position: absolute;
+  inset: -1px;
+  border-radius: 9999px;
+  background: radial-gradient(circle, rgba(239, 68, 68, 0.35) 0%, rgba(239, 68, 68, 0.12) 60%, transparent 100%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.urgent-sonar-wave-1 {
+  animation: urgent-wave-expand 2.4s cubic-bezier(0.15, 0.65, 0.35, 1) infinite;
+  animation-delay: 0s;
+}
+
+.urgent-sonar-wave-2 {
+  animation: urgent-wave-expand 2.4s cubic-bezier(0.15, 0.65, 0.35, 1) infinite;
+  animation-delay: 0.8s;
+}
+
+.urgent-sonar-wave-3 {
+  animation: urgent-wave-expand 2.4s cubic-bezier(0.15, 0.65, 0.35, 1) infinite;
+  animation-delay: 1.6s;
+}
+
+
+
